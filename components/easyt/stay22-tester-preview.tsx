@@ -25,8 +25,9 @@ function consent() {
 }
 const noConsent = () => false;
 const subscribeToFixedOrigin = () => () => {};
-const browserIsTesterHost = () => window.location.origin === STAY22_TESTER_ORIGIN;
-const buildIsTesterHost = () => process.env.NEXT_PUBLIC_APP_URL === STAY22_TESTER_ORIGIN;
+const testerEnabled = () => process.env.NEXT_PUBLIC_MORROVIA_STAY22_TESTER_ENABLED === "true";
+const browserIsTesterHost = () => testerEnabled() && window.location.origin === STAY22_TESTER_ORIGIN;
+const buildIsTesterHost = () => testerEnabled() && process.env.NEXT_PUBLIC_APP_URL === STAY22_TESTER_ORIGIN;
 
 /** Undefined until we know if this browser is eligible; null means no preview. */
 export function useStay22TesterAffiliateId(): string | null | undefined {

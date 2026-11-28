@@ -11,14 +11,15 @@ const capture = process.env.MORROVIA_STAY22_TEST_CAPTURE_DIR;
 
 test("server rendering keeps normal stays visible outside the canonical staging build", async () => {
   const require = createRequire(import.meta.url);
-  for (const [origin, expected] of [
-    ["https://morrovia.com", "Normal stays"],
-    ["https://staging.morrovia.com", "Checking eligibility"],
+  for (const [origin, enabled, expected] of [
+    ["https://morrovia.com", "true", "Normal stays"],
+    ["https://staging.morrovia.com", "", "Normal stays"],
+    ["https://staging.morrovia.com", "true", "Checking eligibility"],
   ]) {
     const {outputFiles} = await build({
       absWorkingDir: root, bundle: true, write: false, platform: "node", packages: "external",
       format: "cjs", jsx: "automatic", loader: {".module.css": "empty"},
-      define: {"process.env.NEXT_PUBLIC_APP_URL": JSON.stringify(origin)},
+      define: {"process.env.NEXT_PUBLIC_APP_URL": JSON.stringify(origin), "process.env.NEXT_PUBLIC_MORROVIA_STAY22_TESTER_ENABLED": JSON.stringify(enabled)},
       stdin: {loader: "tsx", resolveDir: root, contents: `
         import {renderToString} from "react-dom/server";
         import {useStay22TesterAffiliateId} from "./components/easyt/stay22-tester-preview";
@@ -39,7 +40,7 @@ test("server rendering keeps normal stays visible outside the canonical staging 
 test("inline Stay22 shares only the selected search, automatically after both consent choices", {timeout: 90_000}, async () => {
   const {outputFiles} = await build({
     absWorkingDir: root, bundle: true, write: false, outdir: "/tmp/stay22-test-build",
-    entryNames: "app", jsx: "automatic", banner: {js: "const process = { env: {} };"}, define: {"process.env.NODE_ENV": '"production"'},
+    entryNames: "app", jsx: "automatic", banner: {js: "const process = { env: {} };"}, define: {"process.env.NODE_ENV": '"production"', "process.env.NEXT_PUBLIC_MORROVIA_STAY22_TESTER_ENABLED": '"true"'},
     stdin: {loader: "tsx", resolveDir: root, contents: `
       import {createRoot} from "react-dom/client";
       import Search, {useStay22TesterAffiliateId} from "./components/easyt/stay22-tester-preview";
