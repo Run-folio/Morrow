@@ -156,7 +156,7 @@ export function readTripDocument(value: unknown): TripDocumentReadResult {
   const shortlist = value.brief.stayShortlist;
   if (shortlist !== undefined && (!Array.isArray(shortlist) || shortlist.some(item => !object(item)
     || typeof item.stopId !== "string" || typeof item.destinationKey !== "string" || typeof item.placeId !== "string" || typeof item.name !== "string"
-    || !["openstreetmap", "booking-demand"].includes(String(item.provider))))) return invalid("brief.stayShortlist");
+    || !["openstreetmap", "booking-demand", "morrovia-curated"].includes(String(item.provider))))) return invalid("brief.stayShortlist");
   if (!validRetainedAuthoredContent(value.brief.retainedAuthoredContent)) return invalid("brief.retainedAuthoredContent");
   const work = object(value.brief.cascadeStatus) ? value.brief.cascadeStatus.routeReconciliation : undefined;
   if (work !== undefined) {

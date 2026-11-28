@@ -8,7 +8,7 @@ const { transform } = require("esbuild");
 const source = readFileSync(new URL("../components/easyt/trip-stay-workspace.tsx", import.meta.url), "utf8");
 // Exercise the production Stay surface with deterministic React hooks and DOM timing.
 const surface = source.slice(source.indexOf("function StayFinderSurface("), source.indexOf("export default function TripStayWorkspace("));
-const names = ["useWorkspaceOrientationTarget", "trackEvent", "useTripShellMutation", "useMobileTripWorkspace", "useJourneyLocalPlacePhotos", "stayBookingForStop", "savedGoogleStayReferencesForStop", "getCurrentPartnerAction", "shortlistedStays", "recommendationDetailForStayResult", "stayIsSelected", "stayHandoffDetails", "mapResultForLocalPlace", "mapResultSelectionId", "mapWorkspaceHref", "mapResultHandoffForLocalPlace", "stayWorkspaceHref", "hasBookingLiveInformation", "stayCandidateFit", "stayWorkspaceContext", "MorroviaMapPreview", "JourneyPlannerMap", "MorroviaBriefNotice", "EasyTButton", "MorroviaStatusBanner", "JourneyRouteStopTrack", "TripStayShortlist", "TripStay22Pilot", "Stay22BookedStay", "Stay22TesterPreview", "EntryReveal", "EasyTSelect", "EasyTLinkButton", "EasyTField", "MorroviaSectionStatus", "MorroviaSkeleton", "JourneyLocalPlacePhotoMedia", "MorroviaContentDialog", "TripStayHandoff", "ItineraryItemDetail", "MapPin", "BedDouble", "CalendarDays", "Star", "Check", "Map", "X"];
+const names = ["useWorkspaceOrientationTarget", "trackEvent", "useTripShellMutation", "useMobileTripWorkspace", "useJourneyLocalPlacePhotos", "stayBookingForStop", "savedGoogleStayReferencesForStop", "getCurrentPartnerAction", "shortlistedStays", "recommendationDetailForStayResult", "stayIsSelected", "stayHandoffDetails", "mapResultForLocalPlace", "mapResultSelectionId", "mapWorkspaceHref", "mapResultHandoffForLocalPlace", "stayWorkspaceHref", "hasBookingLiveInformation", "stayCandidateFit", "stayWorkspaceContext", "MorroviaMapPreview", "JourneyPlannerMap", "MorroviaBriefNotice", "EasyTButton", "MorroviaStatusBanner", "JourneyRouteStopTrack", "TripStayShortlist", "TripStay22Pilot", "Stay22BookedStay", "Stay22SaveToTrip", "Stay22TesterPreview", "EntryReveal", "EasyTSelect", "EasyTLinkButton", "EasyTField", "MorroviaSectionStatus", "MorroviaSkeleton", "JourneyLocalPlacePhotoMedia", "MorroviaContentDialog", "TripStayHandoff", "ItineraryItemDetail", "MapPin", "BedDouble", "CalendarDays", "Star", "Check", "Map", "X"];
 const compiled = (await transform(`const {useState,useRef,useEffect,useMemo}=globalThis.hooks; const {${names.join(",")}}=globalThis.deps; const styles=new Proxy({}, {get:(_,key)=>key}); const workspaceHeading={sectionTitle:"title"}; const formattedPrice=()=>null; ${surface}; export default StayFinderSurface; export { Stay22ProviderSurface };`, {loader:"tsx",format:"cjs",jsx:"automatic"})).code;
 const nodes = node => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node,...nodes(node.props?.children)];
 function app() {
@@ -111,4 +111,15 @@ test("inline tester shares the real stop context and remounts before transmittin
     change();
     assert.notEqual(search().key, before);
   }
+});
+
+test("tester mounts one-tap hotel saving for the active stay before the manual fallback and map", () => {
+  const a = app();
+  const tree = a.renderProvider(), pick = tree.findIndex(n => n.type === "Stay22SaveToTrip");
+  assert.ok(pick >= 0 && pick < tree.findIndex(n => n.type === "Stay22BookedStay"));
+  assert.ok(pick < tree.findIndex(n => n.type === "Stay22TesterPreview"));
+  assert.equal(tree[pick].props.trip, a.trip);
+  assert.equal(tree[pick].props.stop, a.context.stop);
+  a.context.checkIn = "2027-06-12";
+  assert.notEqual(tree[pick].key, a.renderProvider().find(n => n.type === "Stay22SaveToTrip").key);
 });

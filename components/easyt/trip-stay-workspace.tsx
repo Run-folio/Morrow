@@ -34,6 +34,7 @@ import { useMobileTripWorkspace } from "./trip-mobile-sheet";
 import styles from "./trip-stay-workspace.module.css";
 import TripStayShortlist from "./trip-stay-shortlist";
 import Stay22TesterPreview, { useStay22TesterAffiliateId } from "./stay22-tester-preview";
+import Stay22SaveToTrip from "./stay22-save-to-trip";
 import Stay22BookedStay from "./stay22-booked-stay";
 import TripStay22Pilot from "./trip-stay22-pilot";
 
@@ -428,6 +429,9 @@ function Stay22ProviderSurface({ testerAffiliateId, workingTrip, context, naviga
     </div>}
 
     {stayStopHeading(context, stayWorkspaceDateSummary(context))}
+
+    <Stay22SaveToTrip key={JSON.stringify([workingTrip.ownerId, workingTrip.id, context.stop.id, context.checkIn, context.checkOut])}
+      trip={workingTrip} stop={context.stop} />
 
     <Stay22BookedStay key={JSON.stringify([workingTrip.ownerId, workingTrip.id, context.stop, context.checkIn, context.checkOut])}
       trip={workingTrip} stop={context.stop} />

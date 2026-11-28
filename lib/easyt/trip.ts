@@ -436,7 +436,7 @@ export type TripBrief = {
   /** First-build invitation, bound to this trip so a clone cannot inherit eligibility. */
   tripStarter?: { version: 1; tripId: string; state: "pending" | "dismissed" };
   /** Unbooked stay options; never used as selected stays or booking confirmations. */
-  stayShortlist?: Array<{ stopId: string; destinationKey: string; placeId: string; provider: "openstreetmap" | "booking-demand"; name: string }>;
+  stayShortlist?: Array<{ stopId: string; destinationKey: string; placeId: string; provider: "openstreetmap" | "booking-demand" | "morrovia-curated"; name: string }>;
 
   /** Pins are intentionally lightweight: they are part of the editable map, not a separate places database. */
   mapPins?: PlannerMapPin[];

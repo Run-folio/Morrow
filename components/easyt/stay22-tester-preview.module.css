@@ -29,3 +29,9 @@
 .bookingForm { display: grid; gap: 12px; max-width: 32rem; padding-block: 4px 12px; }
 .bookingForm p { color: var(--morrovia-ink-soft); font: var(--morrovia-type-body); margin: 0; }
 .bookingForm button { justify-self: start; }
+
+.savedStays { grid-column: 1 / -1; min-width: 0; display: grid; gap: 12px; }
+.hotelName, .savedLabel { display: flex; align-items: center; gap: 8px; margin: 0; }
+.hotelName { font: var(--morrovia-type-body); font-weight: 600; }
+.hotelName svg, .savedLabel svg { flex-shrink: 0; }
+.savedLabel { padding-block: 8px; font: var(--morrovia-type-supporting-body); }

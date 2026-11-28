@@ -1,6 +1,7 @@
 "use client";
 
 import { useWorkspaceOrientationTarget } from "./workspace-orientation";
+import { curatedStayById } from "@/lib/easyt/curated-stays";
 import { BedDouble } from "lucide-react";
 import { shortlistedStays, removeShortlistedStay } from "@/lib/easyt/trip-starter";
 import { stayWorkspaceHref } from "@/lib/easyt/trip-workspace-links";
@@ -34,8 +35,9 @@ export default function TripStayShortlist({ trip, stopId, places = [], onReview 
       return <section key={stop.id} className={styles.stop} aria-label={`Shortlist for ${stop.name}`}>
         {!stopId ? <h3>{stop.name} · {stop.arrivalDate}</h3> : null}
         {items.map(item => {
+          const curated = item.provider === "morrovia-curated" ? curatedStayById(item.placeId) : undefined;
           const place = places.find(place => place.id === item.placeId);
-          const status = place && context ? recommendationDetailForStayResult({ trip, place, stayContext: context, surface: "stay" }).bookingStatus : "Shortlisted · availability to check";
+          const status = curated ? "Not booked" : place && context ? recommendationDetailForStayResult({ trip, place, stayContext: context, surface: "stay" }).bookingStatus : "Shortlisted · availability to check";
           const fallback = <span className={styles.photoFallback}><BedDouble aria-hidden="true" /><span>Photos unavailable</span></span>;
           return <article key={item.placeId} className={styles.row}>
             <div className={styles.photo}>{place ? <JourneyLocalPlacePhotoMedia place={place} fallback={fallback} /> : fallback}</div>
@@ -44,7 +46,7 @@ export default function TripStayShortlist({ trip, stopId, places = [], onReview 
               <p>{place?.category ?? "Stay"} · {stop.name}</p>
               <span className={styles.status}>{status}</span>
               <div className={styles.actions}>
-                {place && onReview ? <EasyTButton size="small" variant="secondary" aria-label={`Details for ${item.name} in ${stop.name}`} onClick={() => onReview(place)}>Details</EasyTButton> : <EasyTLinkButton size="small" variant="secondary" aria-label={`Details for ${item.name} in ${stop.name}`} href={`${stayWorkspaceHref(trip.id,stop.id,mapResultSelectionId("stay",item.placeId,stop.id))}#stay-handoff`}>Details</EasyTLinkButton>}
+                {curated ? <EasyTLinkButton size="small" variant="secondary" href={curated.url} target="_blank" rel="noopener noreferrer" aria-label={`Check availability for ${item.name} (new tab)`}>Check availability</EasyTLinkButton> : place && onReview ? <EasyTButton size="small" variant="secondary" aria-label={`Details for ${item.name} in ${stop.name}`} onClick={() => onReview(place)}>Details</EasyTButton> : <EasyTLinkButton size="small" variant="secondary" aria-label={`Details for ${item.name} in ${stop.name}`} href={`${stayWorkspaceHref(trip.id,stop.id,mapResultSelectionId("stay",item.placeId,stop.id))}#stay-handoff`}>Details</EasyTLinkButton>}
                 <EasyTButton size="small" variant="quiet" aria-label={`Remove ${item.name} from shortlist for ${stop.name}`} disabled={!mutation.mutationReady || mutation.hasPendingSaves()} onClick={() => { void mutation.mutateTrip(current => removeShortlistedStay(current,stop.id,item.placeId),`shortlist-remove-${stop.id}-${item.placeId}`); }}>Remove</EasyTButton>
               </div>
             </div>
