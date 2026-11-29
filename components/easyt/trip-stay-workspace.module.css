@@ -400,3 +400,50 @@
   height: 540px;
   border: 0;
 }
+
+/* Stays comparison: same property order and selection in list and map. */
+.comparisonLayout { grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr); align-content: start; align-items: start; }
+.comparisonLayout.layoutNoRail { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.workspace:has(.comparisonLayout.layoutNoRail) { min-height: 0; }
+.comparisonLayout .browseStays { padding: 16px; }
+.comparisonLayout .browseStays > h3 { font: var(--morrovia-type-body); font-weight: 600; margin: 0 0 14px; }
+.comparisonLayout .main { gap: 12px; }
+.comparisonLayout .stopNavigation { display: block; }
+.comparisonList { display: grid; gap: 8px; min-width: 0; }
+.resultRow { min-width: 0; background: var(--morrovia-control-surface); border: 1px solid var(--morrovia-line); border-radius: var(--morrovia-radius); }
+.resultRow[aria-current="true"] { border-color: var(--morrovia-action); background: var(--morrovia-lilac); }
+.resultTrigger { box-sizing: border-box; display: flex; gap: 12px; align-items: start; width: 100%; min-height: 56px; padding: 12px; color: var(--morrovia-ink); background: transparent; border: 0; border-radius: inherit; cursor: pointer; text-align: left; }
+.resultTrigger:hover { background: color-mix(in srgb, var(--morrovia-action) 6%, transparent); }
+.resultTrigger:focus-visible { outline: 3px solid var(--morrovia-focus-ring); outline-offset: -3px; }
+.resultNumber { display: grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px; background: var(--morrovia-paper); color: var(--morrovia-ink); border: 1px solid var(--morrovia-line); font: var(--morrovia-type-metadata); border-radius: var(--morrovia-control-radius); }
+.resultRow[aria-current="true"] .resultNumber, .selectionHeader .resultNumber { background: var(--morrovia-action); color: var(--morrovia-paper); border-color: var(--morrovia-action); }
+.resultCopy { display: grid; gap: 4px; min-width: 0; }
+.resultCopy strong, .selectionHeader strong { font: var(--morrovia-type-body); font-weight: 600; overflow-wrap: anywhere; }
+.resultCopy small, .selectionHeader p, .selectionNote { color: var(--morrovia-ink-soft); font: var(--morrovia-type-supporting-body); }
+.resultCopy small svg { height: 14px; width: 14px; vertical-align: -2px; margin-inline-end: 4px; }
+.viewSwitch { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 4px; border: 1px solid var(--morrovia-line); border-radius: var(--morrovia-control-radius); }
+.viewSwitch > button { min-height: 44px; }
+.comparisonMap { min-width: 0; display: grid; gap: 8px; }
+.stayMap { min-width: 0; }
+.stayMap > :first-child { height: clamp(360px, 62vh, 680px); }
+.stayMap :global(.planner-map__local-place[data-numbered-result]) { width: 44px; min-width: 44px; height: 44px; padding: 0; color: var(--morrovia-ink); border-color: var(--morrovia-line); background: var(--morrovia-paper); }
+.stayMap :global(.planner-map__local-place[data-numbered-result].is-active) { color: var(--morrovia-paper); background: var(--morrovia-action); border-color: var(--morrovia-paper); }
+.staySelection { box-sizing: border-box; position: static; width: 100%; max-width: none; margin: 0; border: 0; color: inherit; background: transparent; min-width: 0; display: grid; gap: 10px; padding: 0 12px 12px; }
+.selectionHeader { display: flex; align-items: start; gap: 10px; }
+.selectionHeader p { margin: 4px 0 0; }
+.selectionHeader > button { margin-inline-start: auto; min-width: 44px; min-height: 44px; }
+.resultRow .selectionHeader { display: none; } /* Expanded row itself is the close control. */
+.selectionActions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.selectionNote { margin: 0; }
+.inlineHandoff { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; scroll-margin-top: 12px; }
+.inlineHandoff > small, .inlineHandoff > pre { flex-basis: 100%; }
+.staySelection .propertyDetails { margin: 0; padding-top: 8px; }
+@media (min-width: 901px) {
+  .comparisonList { max-height: clamp(320px, 56vh, 620px); overflow-y: auto; overscroll-behavior-y: contain; scrollbar-gutter: stable; }
+}
+@media (max-width: 900px) {
+  .comparisonLayout .main { padding-bottom: 12px; }
+  .comparisonMap .staySelection { position: relative; z-index: 1; border: 1px solid var(--morrovia-line); border-radius: var(--morrovia-radius); background: var(--morrovia-control-surface); padding: 12px; }
+  .stayMap > :first-child { height: clamp(280px, 48dvh, 540px); }
+  .comparisonMap[data-selected-stay] .stayMap > :first-child { height: clamp(230px, 39dvh, 470px); }
+}

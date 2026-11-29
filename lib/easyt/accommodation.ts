@@ -134,6 +134,33 @@ export function selectMappedStayForStop(trip: EasyTTrip, stopId: string, place: 
   };
 }
 
+/** A saved map choice is editable from the comparison list. A separately
+ * recorded or imported stay belongs to booking management, even without a reference. */
+export function isPlannedMappedStay(trip: EasyTTrip, stop: TripStop) {
+  const booking = stayBookingForStop(trip, stop);
+  if (!booking || booking.id !== `stay-${stop.id}` || booking.confirmation || booking.importDetails || booking.url) return false;
+  const days = new Set(trip.planItems.filter(day => day.stopId === stop.id).map(day => day.dayNumber));
+  return (trip.brief.mapPins ?? []).some(pin => pin.category === "stay" && days.has(pin.dayNumber) && pin.title === booking.title);
+}
+
+export function planMappedStayForStop(trip: EasyTTrip, stopId: string, place: JourneyLocalPlace) {
+  const stop = trip.stops.find(item => item.id === stopId);
+  if (!stop || (stayBookingForStop(trip, stop) && !isPlannedMappedStay(trip, stop))) return trip;
+  return selectMappedStayForStop(trip, stopId, place);
+}
+
+export function clearPlannedMappedStayForStop(trip: EasyTTrip, stopId: string, place: JourneyLocalPlace) {
+  const stop = trip.stops.find(item => item.id === stopId);
+  if (!stop || !isPlannedMappedStay(trip, stop)) return trip;
+  const days = new Set(trip.planItems.filter(day => day.stopId === stopId).map(day => day.dayNumber));
+  const booking = stayBookingForStop(trip, stop);
+  if (booking?.title !== place.name || !(trip.brief.mapPins ?? []).some(pin =>
+    pin.category === "stay" && days.has(pin.dayNumber) && pin.title === place.name
+    && Math.abs(pin.longitude - place.coordinates[0]) < 0.00001 && Math.abs(pin.latitude - place.coordinates[1]) < 0.00001
+  )) return trip;
+  return removeMappedStayForStop(trip, stopId, place);
+}
+
 export function removeMappedStayForStop(trip: EasyTTrip, stopId: string, place?: JourneyLocalPlace): EasyTTrip {
   const stopDays = new Set(trip.planItems.filter((day) => day.stopId === stopId).map((day) => day.dayNumber));
   const withoutBooking = removeStayBooking(trip, stopId);

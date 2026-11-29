@@ -4,7 +4,7 @@ import { useWorkspaceOrientationTarget } from "./workspace-orientation";
 
 import { EntryReveal } from "@/components/easyt/app-motion";
 
-import { BedDouble, CalendarDays, Check, Map, MapPin, Star, X } from "lucide-react";
+import { CalendarDays, Check, MapPin, Star, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { trackEvent } from "@/lib/analytics";
@@ -13,19 +13,18 @@ import { MorroviaMapPreview } from "./morrovia-map-preview";
 import { JourneyPlannerMap } from "@/components/journey-planner-map";
 import { JourneyRouteStopTrack, type JourneyPlannerStripStop } from "@/components/journey-planner-strip";
 import { getCurrentPartnerAction } from "@/lib/easyt/booking-readiness";
-import { removeMappedStayForStop, savedGoogleStayReferencesForStop, selectMappedStayForStop, stayBookingForStop } from "@/lib/easyt/accommodation";
+import { clearPlannedMappedStayForStop, isPlannedMappedStay, savedGoogleStayReferencesForStop, planMappedStayForStop, stayBookingForStop } from "@/lib/easyt/accommodation";
 import { hasBookingLiveInformation } from "@/lib/easyt/local-place";
 import { mapResultForLocalPlace, mapResultHandoffForLocalPlace, mapResultSelectionId } from "@/lib/easyt/map-result-selection";
 import { recommendationDetailForStayResult } from "@/lib/easyt/recommendation-detail";
 import { routeTimelineStopsForTrip } from "@/lib/easyt/route-timeline";
 import { shortlistedStays } from "@/lib/easyt/trip-starter";
-import { stayCandidateFit, stayHandoffDetails, stayIsSelected, stayWorkspaceContext, type StayWorkspaceContext } from "@/lib/easyt/stay-workspace";
+import { stayHandoffDetails, stayIsSelected, stayWorkspaceContext, type StayWorkspaceContext } from "@/lib/easyt/stay-workspace";
 import type { EasyTTrip } from "@/lib/easyt/trip";
 import { mapWorkspaceHref, stayWorkspaceHref, tripBuilderHref } from "@/lib/easyt/trip-workspace-links";
 import TripStayHandoff from "./trip-stay-handoff";
-import { EasyTButton, EasyTLinkButton, EasyTField, EasyTSelect } from "./easyt-controls";
+import { EasyTButton, EasyTLinkButton, EasyTField, EasyTSelect, EasyTSegmentedControl } from "./easyt-controls";
 import ItineraryItemDetail from "./itinerary-item-detail";
-import { JourneyLocalPlacePhotoMedia, useJourneyLocalPlacePhotos } from "./journey-local-place-photo";
 import { MorroviaBriefNotice, MorroviaContentDialog, MorroviaStatusBanner } from "./morrovia-feedback";
 import { MorroviaSectionStatus, MorroviaSkeleton } from "./morrovia-loading-states";
 import workspaceHeading from "./trip-workspace-heading.module.css";
@@ -78,7 +77,6 @@ function StayFinderSurface({
   const stopNavigationGuideRef = useWorkspaceOrientationTarget("stay", "stay-stop");
   const browseStaysGuideRef = useWorkspaceOrientationTarget("stay", "stay-options");
   const mutation = useTripShellMutation();
-  const mobile = useMobileTripWorkspace();
   const optionsRegionRef = useRef<HTMLElement | null>(null);
   const retryStaySearch = () => {
     // The retry button disappears while loading; keep keyboard position in Stay options.
@@ -86,11 +84,16 @@ function StayFinderSurface({
     finder.retry();
   };
   const [stayQuery, setStayQuery] = useState("");
-  const [showAllStays, setShowAllStays] = useState(false);
-  const filteredCandidates = finder.candidates.filter(place => `${place.name} ${place.address}`.toLocaleLowerCase().includes(stayQuery.trim().toLocaleLowerCase()));
-  const mobileCandidates = [...filteredCandidates].sort((a, b) => Number(stayIsSelected(workingTrip, context, b)) - Number(stayIsSelected(workingTrip, context, a)));
-  const visibleCandidates = mobile ? stayQuery.trim() || showAllStays ? mobileCandidates : mobileCandidates.slice(0, 1) : finder.candidates;
-  useEffect(() => { setStayQuery(""); setShowAllStays(false); }, [context.stop.id, workingTrip.id, workingTrip.ownerId]);
+  const [stayView, setStayView] = useState<"list" | "map">("list");
+  const [compact, setCompact] = useState(false);
+  const onList = !compact || stayView === "list";
+  const numbering = useMemo(() => new Map(finder.candidates.map((place, index) => [place.id, index + 1])), [finder.candidates]);
+  const visibleCandidates = useMemo(() => finder.candidates.filter(place =>
+    `${place.name} ${place.address}`.toLocaleLowerCase().includes(stayQuery.trim().toLocaleLowerCase())
+  ), [finder.candidates, stayQuery]);
+  const revealRow = useRef<string | null>(null);
+  const listRegion = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { setStayQuery(""); setStayView("list"); revealRow.current = null; }, [context.key, workingTrip.id, workingTrip.ownerId]);
   const actionScopeRef = useRef({ identity: "", revision: 0 });
   const actionIdentity = JSON.stringify([workingTrip.ownerId, workingTrip.id, context.stop.id]);
   if (actionScopeRef.current.identity !== actionIdentity) actionScopeRef.current = { identity: actionIdentity, revision: actionScopeRef.current.revision + 1 };
@@ -100,28 +103,24 @@ function StayFinderSurface({
     const scope = actionScopeRef.current;
     return () => mountedRef.current && actionScopeRef.current === scope;
   };
-  const photos = useJourneyLocalPlacePhotos(finder.candidates, { allowGooglePlaceLookup: false });
-  const [unavailablePhotoSources, setUnavailablePhotoSources] = useState<Record<string, string>>({});
   const booking = stayBookingForStop(workingTrip, context.stop);
   const savedGoogleStays = savedGoogleStayReferencesForStop(workingTrip, context.stop.id);
   const partnerAction = getCurrentPartnerAction("accommodation");
   const mapDayNumber = workingTrip.planItems.find((day) => day.stopId === context.stop.id)?.dayNumber ?? null;
-  const selectedBase = finder.selectedPlace;
-  const selectedPhoto = selectedBase ? photos[selectedBase.id] : undefined;
-  const selected = selectedBase && selectedPhoto ? { ...selectedBase, image: selectedPhoto.src } : selectedBase;
+  const selected = finder.selectedPlace;
   const hasShortlist = shortlistedStays(workingTrip).some(item => item.stopId === context.stop.id);
   const detail = selected ? recommendationDetailForStayResult({ trip: workingTrip, place: selected, stayContext: context, surface: "stay" }) : null;
   const selectedSaved = selected ? stayIsSelected(workingTrip, context, selected) : false;
+  const recordedBooking = Boolean(booking && !isPlannedMappedStay(workingTrip, context.stop));
   const handoffDetails = selected ? stayHandoffDetails(workingTrip, context.stop.id, selected) : null;
-  const mapResults = useMemo(() => finder.candidates.map((place) => mapResultForLocalPlace(place, "stay", {
-    stopId: context.stop.id,
-    dayNumber: mapDayNumber,
-  })), [context.stop.id, finder.candidates, mapDayNumber]);
+  const mapResults = useMemo(() => visibleCandidates.map((place) => ({
+    ...mapResultForLocalPlace(place, "stay", { stopId: context.stop.id, dayNumber: mapDayNumber }),
+    markerNumber: numbering.get(place.id),
+  })), [context.stop.id, visibleCandidates, mapDayNumber, numbering]);
   const selectedMapResult = selected ? mapResults.find((result) => result.sourceId === selected.id) ?? null : null;
   const selectionOrigin = useRef<HTMLElement | null>(null);
   const selectionOriginLabel = useRef<string | null>(null);
   const selectionOriginMapId = useRef<string | null>(null);
-  const [compact, setCompact] = useState(false);
   const focusedHandoff = useRef<string | null>(null);
   const [reviewHandoffIntent, setReviewHandoffIntent] = useState<{ scope: string; resultId: string; href: string } | null>(null);
 
@@ -165,8 +164,22 @@ function StayFinderSurface({
     return () => window.cancelAnimationFrame(frame);
   }, [selected?.id, context.key, workingTrip.id, workingTrip.ownerId, compact, reviewHandoffIntent]);
 
+  useEffect(() => {
+    if (!onList || !selected || revealRow.current !== selected.id) return;
+    const frame = window.requestAnimationFrame(() => {
+      const row = Array.from(listRegion.current?.querySelectorAll<HTMLElement>("[data-stay-card]") ?? [])
+        .find((card) => card.dataset.stayCard === selected.id);
+      if (row) {
+        row.scrollIntoView({ block: "nearest", inline: "nearest" });
+        revealRow.current = null;
+      }
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [onList, selected, visibleCandidates]);
+
   const selectPlace = (place: JourneyLocalPlace, source: "card" | "map" = "card") => {
     setReviewHandoffIntent(null);
+    revealRow.current = source === "map" ? place.id : null;
     selectionOrigin.current = source === "card" && document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
     selectionOriginLabel.current = selectionOrigin.current?.getAttribute("aria-label") ?? null;
     selectionOriginMapId.current = source === "map" ? mapResultSelectionId("stay", place.id, context.stop.id) : null;
@@ -175,6 +188,8 @@ function StayFinderSurface({
   };
 
   const reviewPlace = (place: JourneyLocalPlace) => {
+    setStayQuery("");
+    setStayView("list");
     selectPlace(place);
     setReviewHandoffIntent({
       scope: JSON.stringify([workingTrip.id, workingTrip.ownerId, context.key]),
@@ -185,6 +200,7 @@ function StayFinderSurface({
 
   const closeDetail = () => {
     setReviewHandoffIntent(null);
+    revealRow.current = null;
     finder.clearSelection();
     setSelectedPlaceId(null);
     window.requestAnimationFrame(() => {
@@ -202,13 +218,13 @@ function StayFinderSurface({
   const chooseStay = async (place: JourneyLocalPlace) => {
     const isCurrent = captureActionScope();
     const changed = await mutation.mutateTrip(
-      (current) => selectMappedStayForStop(current, context.stop.id, place),
+      (current) => planMappedStayForStop(current, context.stop.id, place),
       `stay-select-${context.stop.id}-${place.id}`,
       "stay-select",
     );
     if (!isCurrent()) return;
     if (changed) {
-      setNotice(`${place.name} chosen for ${context.stop.name}.`);
+      setNotice(`${place.name} added to ${context.stop.name}. Not booked.`);
       trackEvent("stay_chosen", { trip_id: workingTrip.id, stop_id: context.stop.id, source: "stay_workspace" });
     }
   };
@@ -217,7 +233,7 @@ function StayFinderSurface({
     if (!selected) return;
     const isCurrent = captureActionScope();
     const changed = await mutation.mutateTrip(
-      (current) => removeMappedStayForStop(current, context.stop.id, selected),
+      (current) => clearPlannedMappedStayForStop(current, context.stop.id, selected),
       `stay-remove-${context.stop.id}-${selected.id}`,
     );
     if (!isCurrent()) return;
@@ -239,30 +255,37 @@ function StayFinderSurface({
   };
 
   const dateSummary = stayWorkspaceDateSummary(context);
-  const handoffSummary = selected && detail ? <div className={styles.handoffSummary}>
-    <p className={styles.handoffLocation}><MapPin aria-hidden="true" />{context.stop.name}</p>
-    <div className={styles.handoffProperty}>
-      <div className={styles.handoffPhoto}><JourneyLocalPlacePhotoMedia place={selected} photo={selectedPhoto} fallback={<div className={styles.cardMediaFallback}><BedDouble aria-hidden="true" /><span>Photos unavailable</span></div>} /></div>
-      <div className={styles.handoffPropertyCopy}>
-        <h3>{selected.name}</h3>
-        <p>{selected.category} · {context.stop.name}</p>
-        <span className={styles.handoffStatus}>{detail.bookingStatus}</span>
-      </div>
+  const showMap = finder.candidates.length > 0;
+  const inventoryLoading = finder.accommodationInventoryStatus === "loading" && showMap;
+  const inventoryUnavailable = finder.accommodationInventoryStatus === "unavailable" && showMap;
+  const renderSelection = (atMap: boolean) => selected && detail ? <MorroviaContentDialog
+    open inline autoFocusSelector="[data-stay-close]" ariaLabel={`Details for ${selected.name}`} onClose={closeDetail} className={styles.staySelection}
+  >
+    <div className={styles.selectionHeader}>
+      {atMap ? <><span className={styles.resultNumber} aria-hidden="true">{numbering.get(selected.id)}</span><div><strong>{selected.name}</strong><p>{selected.address}</p></div></> : null}
+      <EasyTButton data-stay-close icon={X} iconOnly size="small" variant="quiet" aria-label={`Close details for ${selected.name}`} onClick={closeDetail}>Close</EasyTButton>
     </div>
-    <div className={styles.handoffDates}><CalendarDays aria-hidden="true" /><p><strong>{dateSummary}</strong><span>{context.nights} {context.nights === 1 ? "night" : "nights"}</span></p></div>
-  </div> : null;
-
-  const showRail = compact ? Boolean(detail) : finder.candidates.length > 0 || Boolean(detail);
-  const inventoryLoading = finder.accommodationInventoryStatus === "loading" && finder.candidates.length > 0;
-  const inventoryUnavailable = finder.accommodationInventoryStatus === "unavailable" && finder.candidates.length > 0;
-  const mapPreview = finder.candidates.length ? <MorroviaMapPreview title="Stay map" href={fullMapHref(selected)}>
-    <JourneyPlannerMap stops={[]} legs={[]} selectedId="" plannerPins={[]} mapResults={mapResults} selectedMapResult={selectedMapResult} focusCoordinates={context.searchCoordinates} focusZoom={13} draftPinCoordinates={null} pinPlacementMode={false} surface={{ variant: "embedded", interaction: "selection-only" }} previewLabel={`Stay options in ${context.stop.name}`} onMapPinDrop={() => undefined} onPlannerPinSelect={() => undefined} onMapResultSelect={(result) => {
-      const place = finder.candidates.find((candidate) => candidate.id === result.sourceId);
+    {recordedBooking ? <p className={styles.selectionNote}>A booking is already saved for this stop. <EasyTLinkButton size="small" variant="quiet" href={`/journey/${encodeURIComponent(workingTrip.id)}/itinerary`}>Manage in itinerary</EasyTLinkButton></p>
+      : selectedSaved ? <div className={styles.selectionActions}><span className={styles.selectedStatus}><Check aria-hidden="true" />Planned · Not booked</span><EasyTButton size="small" variant="quiet" disabled={mutation.saveState === "saving"} onClick={removeStay}>Remove from trip</EasyTButton></div>
+      : <EasyTButton fullWidth loading={mutation.isPending(`stay-select-${context.stop.id}-${selected.id}`)} disabled={mutation.saveState === "saving"} onClick={() => chooseStay(selected)}>{booking ? "Replace planned stay" : "Add to trip"}</EasyTButton>}
+    {partnerAction && handoffDetails ? <TripStayHandoff
+      key={JSON.stringify([workingTrip.id, workingTrip.ownerId, context.key, selected.id, handoffDetails])}
+      details={handoffDetails} action={partnerAction} compact
+      context={{ placement: "stay_workspace_detail", tripId: workingTrip.id, stopId: context.stop.id, workspaceView: "stay", destinationCount: 1 }}
+    /> : <div id="stay-handoff" tabIndex={-1} />}
+    <details className={styles.propertyDetails} key={selected.id}>
+      <summary>Property details</summary>
+      <ItineraryItemDetail detail={detail} embedded omitMapAction pending={mutation.saveState === "saving"} onClose={closeDetail} />
+    </details>
+  </MorroviaContentDialog> : null;
+  const mapPreview = showMap && (!compact || stayView === "map") ? <MorroviaMapPreview title="Stay map" href={fullMapHref(selected)} className={styles.stayMap} size="large">
+    <JourneyPlannerMap stops={[]} legs={[]} selectedId="" plannerPins={[]} mapResults={mapResults} selectedMapResult={selectedMapResult} focusCoordinates={context.searchCoordinates} focusZoom={13} draftPinCoordinates={null} pinPlacementMode={false} surface={{ variant: "embedded", interaction: "pan-zoom" }} previewLabel={`Stay options in ${context.stop.name}`} onMapPinDrop={() => undefined} onPlannerPinSelect={() => undefined} onMapResultSelect={(result) => {
+      const place = visibleCandidates.find((candidate) => candidate.id === result.sourceId);
       if (place) selectPlace(place, "map");
     }} onSelect={() => undefined} />
   </MorroviaMapPreview> : null;
 
-  return <div className={`${styles.layout} ${showRail ? "" : styles.layoutNoRail}`}>
+  return <div className={`${styles.layout} ${styles.comparisonLayout} ${showMap ? "" : styles.layoutNoRail}`}>
     {notice || mutation.error ? <div className={styles.feedbackRow}>
       {notice ? <MorroviaBriefNotice title={notice} onDismiss={() => setNotice(null)} action={<EasyTButton size="small" variant="quiet" onClick={() => setNotice(null)}>Dismiss</EasyTButton>} /> : null}
       {mutation.error ? <MorroviaStatusBanner tone="warning" title="Stay update needs attention" detail={mutation.error} /> : null}
@@ -272,28 +295,29 @@ function StayFinderSurface({
       <JourneyRouteStopTrack stops={navigationStops} ariaLabel="Choose an overnight trip stop" presentation="integrated" surface="standalone" onSelectStop={onSelectStop} />
     </div>
 
-    {stayStopHeading(context, dateSummary)}
+    {stayStopHeading(context, dateSummary, workingTrip.travellers)}
 
     <div className={styles.main}>
-      <TripStayShortlist trip={workingTrip} stopId={context.stop.id} places={finder.candidates} onReview={reviewPlace} />
 
-      {mobile ? <>
-        <div className={styles.mobileStayToolbar}>
-          <EasyTSelect label="Overnight stop" labelClassName="sr-only" value={context.stop.id} onChange={event => onSelectStop(event.target.value)}>
-            {navigationStops.map(stop => { const scope = stayWorkspaceContext(workingTrip, stop.id); return <option key={stop.id} value={stop.id}>{scope?.stop.name} · {scope?.dateLabel} · {scope?.nights} nights</option>; })}
-          </EasyTSelect>
-          <EasyTLinkButton href={fullMapHref(selected)} icon={Map} size="small" variant="secondary">Map</EasyTLinkButton>
-        </div>
-        <EasyTField label="Search these stays" value={stayQuery} onChange={event => setStayQuery(event.target.value)} type="search" />
-      </> : compact ? mapPreview : null}
+
+      {compact && showMap ? <EasyTSegmentedControl ariaLabel="Stay view" className={styles.viewSwitch}
+        value={stayView} options={[{ label: "List", value: "list" }, { label: "Map", value: "map" }]}
+        onChange={(view) => {
+          if (view === "list" && selected) revealRow.current = selected.id;
+          if (view === "map") setStayQuery("");
+          setStayView(view);
+        }}
+      /> : null}
+
+      {onList ? <TripStayShortlist trip={workingTrip} stopId={context.stop.id} places={finder.candidates} onReview={reviewPlace} /> : null}
 
       {booking && !finder.candidates.some((place) => stayIsSelected(workingTrip, context, place)) ? <MorroviaStatusBanner
         tone="success"
-        title={`Saved stay: ${booking.title}`}
-        detail="Not in the current shortlist."
+        title={`${recordedBooking ? "Saved stay" : "Planned stay"}: ${booking.title}`}
+        detail={recordedBooking ? "Not in the current results." : "Not booked. This property is not in the current results."}
         actions={<EasyTLinkButton size="small" variant="secondary" href={`/journey/${encodeURIComponent(workingTrip.id)}/itinerary`}>Manage in itinerary</EasyTLinkButton>}
       /> : null}
-      {savedGoogleStays.length ? <section className={styles.googleReferences} aria-label="Saved Google stays">
+      {onList && savedGoogleStays.length ? <section className={styles.googleReferences} aria-label="Saved Google stays">
         <strong>Saved from Google Maps</strong>
         <p>{savedGoogleStays.length} stay {savedGoogleStays.length === 1 ? "reference" : "references"} saved for this stop. No accommodation is booked by saving a place.</p>
         <EasyTLinkButton size="small" variant="secondary" href={mapWorkspaceHref(workingTrip.id, context.stop.id, "stay", mapDayNumber, null, null, stayWorkspaceHref(workingTrip.id, context.stop.id))}>View on map</EasyTLinkButton>
@@ -309,86 +333,45 @@ function StayFinderSurface({
         travellers={workingTrip.travellers}
       />
 
-      <details className={styles.browseStays} open={!hasShortlist || finder.status !== "ready" || Boolean(requestedPlaceId && !finder.candidates.some(place => place.id === requestedPlaceId))}>
-        <summary ref={browseStaysGuideRef}>{hasShortlist ? "Find more stays" : "Stay options"}</summary>
+      <section className={styles.browseStays} aria-label="Compare stays" hidden={!onList}>
+        <h3 ref={browseStaysGuideRef}>{hasShortlist ? "More stays" : "Stay options"}</h3>
         <section ref={optionsRegionRef} tabIndex={-1} className={styles.options} aria-label={`Stay options for ${context.stop.name}`}>
         <EntryReveal ready={finder.status === "ready" && visibleCandidates.length > 0} selector="[data-stay-result-name]" />
         {requestedPlaceId && finder.status !== "loading" && finder.accommodationInventoryStatus !== "loading" && !finder.candidates.some(place => place.id === requestedPlaceId) ? <MorroviaSectionStatus title="This stay is not in the current results" /> : null}
         {inventoryLoading ? <p className={styles.inventoryNote} role="status">Checking current room availability.</p> : null}
         {inventoryUnavailable ? <MorroviaSectionStatus compact state="error" title="Couldn’t check room availability" retryLabel="Retry stay search" onRetry={retryStaySearch} /> : null}
-        {finder.status === "loading" ? <div className={styles.loading}><MorroviaSectionStatus title={`Finding stays in ${context.stop.name}…`} /><div aria-hidden="true"><MorroviaSkeleton height={240} radius="card" /><MorroviaSkeleton height={240} radius="card" /></div></div> : null}
+        {finder.status === "loading" ? <div className={styles.loading}><MorroviaSectionStatus title={`Finding stays in ${context.stop.name}…`} /><div aria-hidden="true"><MorroviaSkeleton height={72} radius="card" /><MorroviaSkeleton height={72} radius="card" /></div></div> : null}
         {finder.status === "failed" ? <MorroviaSectionStatus state="error" title="Couldn’t load stays" retryLabel="Try again" onRetry={retryStaySearch} /> : null}
         {finder.status === "empty" ? <MorroviaStatusBanner title="No stay options found" detail="Try again later." /> : null}
-        {finder.candidates.length ? <div className={styles.grid}>{visibleCandidates.map((place) => {
-          const isSelected = place.id === selectedBase?.id;
+        {finder.candidates.length > 3 ? <EasyTField label="Search these stays" value={stayQuery} onChange={event => setStayQuery(event.target.value)} type="search" /> : null}
+        {finder.candidates.length ? <div className={styles.comparisonList} ref={listRegion}>{visibleCandidates.map((place) => {
+          const isSelected = place.id === selected?.id;
           const isChosen = stayIsSelected(workingTrip, context, place);
           const price = formattedPrice(place);
-          const hasBookingFacts = hasBookingLiveInformation(place);
-          const chooseKey = `stay-select-${context.stop.id}-${place.id}`;
-          const imageSource = place.image ?? photos[place.id]?.src;
-          const hasImage = Boolean(imageSource && unavailablePhotoSources[place.id] !== imageSource);
-          const imageFallback = <div className={styles.cardMediaFallback}><BedDouble aria-hidden="true" /><span>Photos unavailable</span></div>;
-          return <article key={place.id} className={`${styles.card} ${isSelected ? styles.cardSelected : ""}`} aria-current={isSelected ? "true" : undefined}>
-            <div className={`${styles.cardMedia} ${hasImage ? "" : styles.cardMediaEmpty}`}>
-              {hasImage
-                ? <JourneyLocalPlacePhotoMedia place={place} photo={photos[place.id]} fallback={imageFallback} onError={() => setUnavailablePhotoSources((current) => ({ ...current, [place.id]: imageSource ?? "" }))} />
-                : imageFallback}
-              {!mobile && isChosen ? <span className={styles.chosenBadge}><Check aria-hidden="true" />Chosen</span> : null}
-            </div>
-            <div className={styles.cardBody}>
-              <div className={styles.cardCopy}>
-                <h4 data-stay-result-name>{place.name}</h4>
-                <p><MapPin aria-hidden="true" />{place.address}</p>
-                <div className={styles.cardFacts}>
-                  {place.rating !== undefined ? <span><Star aria-hidden="true" />{place.rating.toFixed(1)}{place.reviewCount !== undefined ? ` · ${place.reviewCount.toLocaleString()} reviews` : ""}</span> : null}
-                  {!hasBookingFacts ? <span>Availability to check</span> : null}
-                </div>
-                {hasBookingFacts ? <div className={`${styles.cardFacts} ${styles.bookingFacts}`}><small>BOOKING.COM LIVE INFO</small>{price ? <strong>{price} for your dates</strong> : null}<span>{place.availability === "available" ? "Current availability found" : "No current availability confirmed"}</span></div> : null}
-                <p className={styles.fit}>{stayCandidateFit(place, context)}</p>
-              </div>
-            </div>
-            <EasyTButton type="button" className={styles.cardOpen} variant="quiet" aria-label={`Open details for ${place.name}`} aria-pressed={isSelected} onClick={() => selectPlace(place)}>Open details for {place.name}</EasyTButton>
-            <div className={styles.cardActions}>
-              {mobile && isChosen ? <p className={styles.mobileStayState}><Check aria-hidden="true" />{booking?.confirmation?.trim() ? "Booking details saved" : "Not booked"}</p> : null}
-              <EasyTButton fullWidth loading={mutation.isPending(chooseKey)} disabled={isChosen} aria-pressed={isChosen} variant={isChosen ? "secondary" : "primary"} onClick={() => chooseStay(place)}>{isChosen ? "Chosen" : "Choose stay"}</EasyTButton>
-            </div>
+          const live = hasBookingLiveInformation(place) && place.availability === "available";
+          const ratingSource = place.provider === "booking-demand" ? "Booking.com" : place.provider === "google-places" ? "Google" : null;
+          return <article key={place.id} className={styles.resultRow} data-stay-card={place.id} aria-current={isSelected ? "true" : undefined}>
+            <button type="button" className={styles.resultTrigger} aria-label={`Open details for ${place.name}`} aria-expanded={isSelected} onClick={() => isSelected ? closeDetail() : selectPlace(place)}>
+              <span className={styles.resultNumber} aria-hidden="true">{numbering.get(place.id)}</span>
+              <span className={styles.resultCopy}>
+                <strong data-stay-result-name>{place.name}</strong>
+                {place.address ? <small>{place.address}</small> : null}
+                {place.rating !== undefined && ratingSource ? <small><Star aria-hidden="true" />{place.rating.toFixed(1)} · {ratingSource}{place.reviewCount ? ` · ${place.reviewCount.toLocaleString()} reviews` : ""}</small> : null}
+                {live ? <small>{price ? `${price} total for your dates · Booking.com` : "Available for your dates · Booking.com"}</small> : null}
+                {isChosen ? <small><Check aria-hidden="true" />{recordedBooking ? "Booking saved" : "Planned · Not booked"}</small> : null}
+              </span>
+            </button>
+            {isSelected && onList ? renderSelection(false) : null}
           </article>;
         })}</div> : null}
-        {mobile && stayQuery.trim() && !filteredCandidates.length ? <p>No stays match this search.</p> : null}
-        {mobile && !stayQuery.trim() && filteredCandidates.length > 1 ? <EasyTButton variant="quiet" onClick={() => setShowAllStays(value => !value)} aria-expanded={showAllStays}>{showAllStays ? "Show fewer stays" : `Compare more stays (${filteredCandidates.length - 1})`}</EasyTButton> : null}
+        {stayQuery.trim() && !visibleCandidates.length ? <p>No stays match this search.</p> : null}
         </section>
-      </details>
+      </section>
     </div>
 
-    {showRail ? <aside className={styles.rail} aria-label="Stay map and decision support">
-      {detail && selected ? <MorroviaContentDialog
-        open
-        inline={!compact}
-        ariaLabel={`Find your stay: ${selected.name}`}
-        autoFocusSelector="[data-stay-close]"
-        onClose={closeDetail}
-        className={styles.handoffDialog}
-      >
-        <div className={styles.detail}>
-          <div className={styles.handoffTop}><span aria-hidden="true" /><EasyTButton data-stay-close icon={X} iconOnly size="small" variant="secondary" aria-label={`Close details for ${selected.name}`} onClick={closeDetail}>Close</EasyTButton></div>
-          {partnerAction && handoffDetails ? <TripStayHandoff
-            key={JSON.stringify([workingTrip.id, workingTrip.ownerId, context.key, selected.id, handoffDetails])}
-            details={handoffDetails}
-            action={partnerAction}
-            summary={handoffSummary}
-            context={{ placement: "stay_workspace_detail", tripId: workingTrip.id, stopId: context.stop.id, workspaceView: "stay", destinationCount: 1 }}
-          /> : <><h2 className={workspaceHeading.sectionTitle}>Find your stay</h2>{handoffSummary}</>}
-          <div className={styles.decisionSecondary}>
-            {!selectedSaved ? <EasyTButton variant="secondary" loading={mutation.saveState === "saving"} onClick={() => chooseStay(selected)}>Choose stay</EasyTButton> : <><span className={styles.selectedStatus}><Check aria-hidden="true" />Chosen for this stop</span><EasyTButton variant="quiet" disabled={mutation.saveState === "saving"} onClick={removeStay}>Remove chosen stay</EasyTButton></>}
-            <EasyTLinkButton href={fullMapHref(selected)} icon={Map} variant="secondary">View on map</EasyTLinkButton>
-          </div>
-          <details className={styles.propertyDetails} key={selected.id}>
-            <summary tabIndex={0}>Property details</summary>
-            <ItineraryItemDetail detail={detail} embedded omitMapAction pending={mutation.saveState === "saving"} onClose={closeDetail} />
-          </details>
-        </div>
-      </MorroviaContentDialog> : !compact ? <div className={styles.emptyHandoff}><h2 className={workspaceHeading.sectionTitle}>Find your stay</h2><p>Review a stay to copy its details and continue to Trip.com.</p></div> : null}
-      {!compact ? mapPreview : null}
+    {mapPreview ? <aside className={styles.comparisonMap} data-selected-stay={compact && stayView === "map" && selected ? "" : undefined} aria-label="Stay map and selected property">
+      {mapPreview}
+      {compact && stayView === "map" ? renderSelection(true) : null}
     </aside> : null}
   </div>;
 }
@@ -399,10 +382,10 @@ function stayWorkspaceDateSummary({ checkIn, checkOut }: StayWorkspaceContext) {
     : "Dates to confirm";
 }
 
-function stayStopHeading(context: StayWorkspaceContext, dateSummary: string) {
+function stayStopHeading(context: StayWorkspaceContext, dateSummary: string, travellers?: number) {
   return <header className={styles.intro}>
-    <h2 className={workspaceHeading.sectionTitle}>{context.stop.name}</h2>
-    <p><CalendarDays aria-hidden="true" />{dateSummary} · {context.nights} {context.nights === 1 ? "night" : "nights"}</p>
+    <h2 className={workspaceHeading.sectionTitle}>{travellers === undefined ? context.stop.name : `Stays in ${context.stop.name}`}</h2>
+    <p><CalendarDays aria-hidden="true" />{dateSummary} · {context.nights} {context.nights === 1 ? "night" : "nights"}{travellers ? ` · ${travellers} ${travellers === 1 ? "traveller" : "travellers"}` : ""}</p>
   </header>;
 }
 

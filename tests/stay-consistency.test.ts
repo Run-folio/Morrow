@@ -27,7 +27,7 @@ const stories = source("components/easyt/trip-stay-workspace.stories.tsx");
 const routeStories = source("components/journey-planner-strip.stories.tsx");
 
 test("normal Stay results use one direct heading and remove the former explanatory hierarchy", () => {
-  assert.match(stay, /<h2 className=\{workspaceHeading\.sectionTitle\}>\{context\.stop\.name\}<\/h2>/);
+  assert.match(stay, /<h2 className=\{workspaceHeading\.sectionTitle\}>[^\n]*Stays in \$\{context\.stop\.name\}/);
   for (const removed of [
     /Where should you stay/,
     /Compare a small set of mapped options/,
@@ -44,32 +44,22 @@ test("normal Stay results use one direct heading and remove the former explanato
   assert.match(stay, /finder\.status === "empty"/);
 });
 
-test("property detail and Choose stay are distinct semantic buttons using canonical mutation", () => {
+test("property selection and adding to a trip remain distinct actions", () => {
   assert.match(stay, /<article key=\{place\.id\}/);
-  assert.match(stay, /<EasyTButton type="button" className=\{styles\.cardOpen\}[\s\S]*aria-label=\{`Open details for/);
-  assert.match(stay, /className=\{styles\.cardActions\}[\s\S]*Choose stay/);
-  assert.match(stay, /selectMappedStayForStop\(current, context\.stop\.id, place\)/);
-  assert.match(stay, /removeMappedStayForStop\(current, context\.stop\.id, selected\)/);
-  assert.match(stay, /\{isChosen \? "Chosen" : "Choose stay"\}/);
-  assert.match(stay, /Chosen for this stop/);
+  assert.match(stay, /className=\{styles\.resultTrigger\}[^\n]*aria-expanded=/);
+  assert.match(stay, /onClick=\{\(\) => chooseStay\(selected\)\}[^\n]*"Add to trip"/);
+  assert.match(stay, /planMappedStayForStop\(current, context\.stop\.id, place\)/);
+  assert.match(stay, /clearPlannedMappedStayForStop\(current, context\.stop\.id, selected\)/);
+  assert.match(stay, /Planned · Not booked/);
   assert.doesNotMatch(stay, />Book<|>Reserve<|>Confirmed</);
-  assert.match(stayStyles, /\.cardOpen[\s\S]*position: absolute;[\s\S]*z-index: 1;/);
-  assert.match(stayStyles, /\.cardActions[\s\S]*z-index: 2;/);
+  assert.match(stayStyles, /\.resultTrigger:focus-visible/);
 });
 
-test("Stay cards keep a neutral media region when no exact property image exists", () => {
-  assert.match(stay, /const imageSource = place\.image \?\? photos\[place\.id\]\?\.src/);
-  assert.match(stay, /const hasImage = Boolean\(imageSource && unavailablePhotoSources\[place\.id\] !== imageSource\)/);
-  assert.match(stay, /<div className=\{`\$\{styles\.cardMedia\} \$\{hasImage \? "" : styles\.cardMediaEmpty\}`\}>/);
-  assert.match(stay, /Photos unavailable/);
-  assert.match(stay, /onError=\{\(\) => setUnavailablePhotoSources/);
-  assert.match(stayStyles, /\.cardMediaEmpty/);
+test("Stay rows use map numbers rather than dummy photos or Google Places imagery", () => {
+  assert.match(stay, /markerNumber: numbering\.get/);
+  assert.doesNotMatch(stay, /Photos unavailable|useJourneyLocalPlacePhotos|JourneyLocalPlacePhotoMedia/);
+  assert.match(photoClient, /allowGooglePlaceLookup/, "other consumers retain their own photo controls");
   assert.match(stories, /BookingOnlyNoImageProperty/);
-});
-
-test("Stay results do not request Google Places photos beside the MapLibre mini-map", () => {
-  assert.match(stay, /useJourneyLocalPlacePhotos\(finder\.candidates, \{ allowGooglePlaceLookup: false \}\)/);
-  assert.match(photoClient, /allowGooglePlaceLookup/);
 });
 
 test("Stay map local-place markers use the shared MapLibre presentation owner", () => {
@@ -79,11 +69,11 @@ test("Stay map local-place markers use the shared MapLibre presentation owner", 
 });
 
 test("Stay map is a projection of the current finder shortlist with one selection owner", () => {
-  assert.match(stay, /finder\.candidates\.map\(\(place\) => mapResultForLocalPlace/);
+  assert.match(stay, /visibleCandidates\.map\(\(place\) => \(\{\s*\.\.\.mapResultForLocalPlace/);
   assert.match(stay, /mapResults=\{mapResults\}/);
   assert.match(stay, /selectedMapResult=\{selectedMapResult\}/);
   assert.match(stay, /onMapResultSelect=\{\(result\)/);
-  assert.match(stay, /const place = finder\.candidates\.find\(\(candidate\) => candidate\.id === result\.sourceId\)/);
+  assert.match(stay, /const place = visibleCandidates\.find\(\(candidate\) => candidate\.id === result\.sourceId\)/);
   assert.match(stay, /if \(place\) selectPlace\(place, "map"\)/);
   assert.equal((stay.match(/<JourneyLocalFinder/g) ?? []).length, 1, "the mini-map must not start another finder");
   assert.doesNotMatch(photoClient, /journey-local-search|journey-accommodation-search/);
@@ -92,7 +82,7 @@ test("Stay map is a projection of the current finder shortlist with one selectio
 test("Open full map preserves exact stop and property handoff identity", () => {
   assert.match(stay, /mapResultSelectionId\("stay", place\.id, context\.stop\.id\)/);
   assert.match(stay, /mapResultHandoffForLocalPlace\(place, "stay", context\.stop\.id, mapDayNumber, selectionId\)/);
-  assert.match(stay, /<MorroviaMapPreview title="Stay map" href=\{fullMapHref\(selected\)\}>/);
+  assert.match(stay, /<MorroviaMapPreview title="Stay map" href=\{fullMapHref\(selected\)\}[^>]*>/);
 });
 
 test("Map, Explore, and Stay share JourneyRouteStopTrack while keeping workspace semantics local", () => {
@@ -105,7 +95,7 @@ test("Map, Explore, and Stay share JourneyRouteStopTrack while keeping workspace
   assert.match(routeTrackStyles, /\.stopTrackStandalone/);
   assert.match(routeTrack, /active\.scrollIntoView/);
   assert.doesNotMatch(explore, />Open map<\/EasyTLinkButton>/);
-  assert.match(routeTrack, />Whole route<\/button>/);
+  assert.match(routeTrack, />Whole route<\/(?:MotionButton|button)>/);
   assert.match(map, /Full screen map/);
   assert.doesNotMatch(stay, /routeTimelineScopeId|scopeId: "all"/);
 });
@@ -114,7 +104,7 @@ test("Stay feedback and route context span both workspace columns before main co
   const feedbackIndex = stay.indexOf("className={styles.feedbackRow}");
   const timelineIndex = stay.indexOf("className={styles.stopNavigation}");
   const mainIndex = stay.indexOf("className={styles.main}", timelineIndex);
-  const railIndex = stay.indexOf("className={styles.rail}", mainIndex);
+  const railIndex = stay.indexOf("className={styles.comparisonMap}", mainIndex);
   assert.equal(feedbackIndex < timelineIndex && timelineIndex < mainIndex && mainIndex < railIndex, true);
   assert.match(stayStyles, /\.feedbackRow \{[\s\S]*grid-column: 1 \/ -1;/);
   assert.match(stayStyles, /\.stopNavigation \{[\s\S]*grid-column: 1 \/ -1;/);
@@ -189,13 +179,12 @@ test("image fallbacks and provider boundaries never borrow unrelated hotel media
   assert.match(stories, /MultipleSameNameProperties/);
 });
 
-test("chosen mismatch and compact card copy remain truthful", () => {
-  assert.match(stay, /title=\{`Saved stay: \$\{booking\.title\}`\}/);
-  assert.match(stay, /detail="Not in the current shortlist\."/);
-  assert.doesNotMatch(stay, /saved stay remains canonical/);
+test("unmatched and selected stays distinguish planned from recorded and show only confirmed availability", () => {
+  assert.match(stay, /"Saved stay" : "Planned stay"/);
+  assert.match(stay, /Not booked. This property is not in the current results/);
+  assert.match(stay, /hasBookingLiveInformation\(place\) && place\.availability === "available"/);
+  assert.match(stay, /Planned · Not booked/);
   assert.doesNotMatch(stay, /OpenStreetMap/);
-  assert.match(stay, /Availability to check/);
-  assert.match(stay, /stayCandidateFit\(place, context\)/);
 });
 
 test("responsive stories and styles cover the required route-track and Stay matrix", () => {
@@ -213,13 +202,17 @@ test("responsive stories and styles cover the required route-track and Stay matr
 });
 
 
-test("Stay gives provider handoff priority while retaining property facts and canonical dialog behavior", () => {
-  assert.match(stay, /<MorroviaContentDialog[\s\S]*inline=\{!compact\}/);
-  assert.match(stay, /summary=\{handoffSummary\}/);
-  assert.match(stay, /className=\{styles\.handoffStatus\}>\{detail\.bookingStatus\}/);
-  assert.match(stay, /className=\{styles\.handoffDates\}/);
-  assert.ok(stay.indexOf("<TripStayHandoff") < stay.indexOf("className={styles.propertyDetails}"));
-  assert.match(stay, /<summary tabIndex=\{0\}>Property details<\/summary>/, "the canonical dialog focus loop includes the disclosure");
+test("Stay keeps planning ahead of the provider handoff and secondary details", () => {
+  assert.match(stay, /<MorroviaContentDialog[\s\S]*open inline/);
+  assert.ok(stay.indexOf('"Add to trip"') < stay.indexOf("<TripStayHandoff"));
+  assert.match(stay, /<summary>Property details<\/summary>/);
   assert.match(stay, /<ItineraryItemDetail detail=\{detail\} embedded omitMapAction/);
   assert.doesNotMatch(stay, /Today:|new Date\(\)/, "handoff does not add an unrelated current-date line");
+});
+
+test("the integrated route strip remains visible on narrow screens and switches the stop", () => {
+  assert.match(stay, /<JourneyRouteStopTrack stops=\{navigationStops\}[^\n]*onSelectStop=\{onSelectStop\}/);
+  assert.match(stayStyles, /\.comparisonLayout \.stopNavigation \{ display: block; \}/);
+  assert.match(stay, /setSelectedStopId\(stopId\);\s*setSelectedPlaceId\(null\);/);
+  assert.match(stay, /key=\{context\.key\}/);
 });

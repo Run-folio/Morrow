@@ -42,6 +42,8 @@ export type MapResultPlace = {
   availability?: "available" | "check";
   cancellation?: string;
   persistedPinId?: string;
+  /** Optional comparison-list number, not persisted or sent to providers. */
+  markerNumber?: number;
 };
 
 export type MapResultHandoffTarget = Pick<MapResultPlace,

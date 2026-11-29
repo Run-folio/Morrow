@@ -8,7 +8,7 @@ const { transform } = require("esbuild");
 const source = readFileSync(new URL("../components/easyt/trip-stay-workspace.tsx", import.meta.url), "utf8");
 // Exercise the production Stay surface with deterministic React hooks and DOM timing.
 const surface = source.slice(source.indexOf("function StayFinderSurface("), source.indexOf("export default function TripStayWorkspace("));
-const names = ["useWorkspaceOrientationTarget", "trackEvent", "useTripShellMutation", "useMobileTripWorkspace", "useJourneyLocalPlacePhotos", "stayBookingForStop", "savedGoogleStayReferencesForStop", "getCurrentPartnerAction", "shortlistedStays", "recommendationDetailForStayResult", "stayIsSelected", "stayHandoffDetails", "mapResultForLocalPlace", "mapResultSelectionId", "mapWorkspaceHref", "mapResultHandoffForLocalPlace", "stayWorkspaceHref", "hasBookingLiveInformation", "stayCandidateFit", "stayWorkspaceContext", "MorroviaMapPreview", "JourneyPlannerMap", "MorroviaBriefNotice", "EasyTButton", "MorroviaStatusBanner", "JourneyRouteStopTrack", "TripStayShortlist", "TripStay22Pilot", "Stay22BookedStay", "Stay22SaveToTrip", "Stay22TesterPreview", "EntryReveal", "EasyTSelect", "EasyTLinkButton", "EasyTField", "MorroviaSectionStatus", "MorroviaSkeleton", "JourneyLocalPlacePhotoMedia", "MorroviaContentDialog", "TripStayHandoff", "ItineraryItemDetail", "MapPin", "BedDouble", "CalendarDays", "Star", "Check", "Map", "X"];
+const names = ["useWorkspaceOrientationTarget", "trackEvent", "useTripShellMutation", "useMobileTripWorkspace", "useJourneyLocalPlacePhotos", "isPlannedMappedStay", "stayBookingForStop", "savedGoogleStayReferencesForStop", "getCurrentPartnerAction", "shortlistedStays", "recommendationDetailForStayResult", "stayIsSelected", "stayHandoffDetails", "mapResultForLocalPlace", "mapResultSelectionId", "mapWorkspaceHref", "mapResultHandoffForLocalPlace", "stayWorkspaceHref", "hasBookingLiveInformation", "stayCandidateFit", "stayWorkspaceContext", "MorroviaMapPreview", "JourneyPlannerMap", "MorroviaBriefNotice", "EasyTButton", "MorroviaStatusBanner", "JourneyRouteStopTrack", "TripStayShortlist", "TripStay22Pilot", "Stay22BookedStay", "Stay22SaveToTrip", "Stay22TesterPreview", "EntryReveal", "EasyTSelect", "EasyTSegmentedControl", "EasyTLinkButton", "EasyTField", "MorroviaSectionStatus", "MorroviaSkeleton", "JourneyLocalPlacePhotoMedia", "MorroviaContentDialog", "TripStayHandoff", "ItineraryItemDetail", "MapPin", "List", "BedDouble", "CalendarDays", "Star", "Check", "MapIcon", "X"];
 const compiled = (await transform(`const {useState,useRef,useEffect,useMemo}=globalThis.hooks; const {${names.join(",")}}=globalThis.deps; const styles=new Proxy({}, {get:(_,key)=>key}); const workspaceHeading={sectionTitle:"title"}; const formattedPrice=()=>null; ${surface}; export default StayFinderSurface; export { Stay22ProviderSurface };`, {loader:"tsx",format:"cjs",jsx:"automatic"})).code;
 const nodes = node => !node || typeof node !== "object" ? [] : Array.isArray(node) ? node.flatMap(nodes) : [node,...nodes(node.props?.children)];
 function app() {
@@ -122,4 +122,27 @@ test("tester mounts one-tap hotel saving for the active stay before the manual f
   assert.equal(tree[pick].props.stop, a.context.stop);
   a.context.checkIn = "2027-06-12";
   assert.notEqual(tree[pick].key, a.renderProvider().find(n => n.type === "Stay22SaveToTrip").key);
+});
+
+test("the map and list share the same numbered result and scroll to a pin's row", () => {
+  const a = app();
+  const initial = a.render();
+  const map = initial.find(n => n.type === "JourneyPlannerMap");
+  assert.equal(map.props.mapResults[0].markerNumber, 1);
+  assert.equal(initial.find(n => n.props?.["data-stay-card"] === "hotel-a").props["aria-current"], undefined);
+  map.props.onMapResultSelect(map.props.mapResults[0]);
+  a.select(); a.flush();
+  const selected = a.render();
+  assert.equal(selected.find(n => n.type === "JourneyPlannerMap").props.selectedMapResult.sourceId, "hotel-a");
+  assert.equal(selected.find(n => n.props?.["data-stay-card"] === "hotel-a").props["aria-current"], "true");
+});
+
+test("switching to mobile Map retains selection and the current hotel action", () => {
+  const a = app(); a.resize(true); a.select();
+  const toggle = a.render().find(n => n.props?.ariaLabel === "Stay view");
+  toggle.props.onChange("map");
+  const tree = a.render();
+  assert.equal(tree.find(n => n.props?.ariaLabel === "Stay view").props.value, "map");
+  assert.equal(tree.find(n => n.type === "JourneyPlannerMap").props.selectedMapResult.sourceId, "hotel-a");
+  assert.ok(tree.some(n=>n.type==="EasyTButton" && n.props.children==="Add to trip"));
 });

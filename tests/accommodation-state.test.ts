@@ -85,3 +85,24 @@ test("manual confirmed stay is create-only and bound to the rendered owner, trip
   const repeated = {...source,stops:[...source.stops, {...source.stops[1], id:"rome-again",arrivalDate:"2026-10-08",departureDate:"2026-10-10"}]};
   assert.equal(recordBookedStayForVisit(repeated,"rome-again",key,"New inn"),repeated);
 });
+
+test("changing or removing a mapped choice cannot replace a recorded booking or carry its reference to another property", async () => {
+  const { planMappedStayForStop, clearPlannedMappedStayForStop } = await import("../lib/easyt/accommodation.ts");
+  const source = trip();
+  source.planItems = [{ stopId: "rome", dayNumber: 3 }] as EasyTTrip["planItems"];
+  const place = { id: "new", name: "Another hotel", address: "Rome", coordinates: [12.49, 41.9] } as Parameters<typeof planMappedStayForStop>[2];
+  const original = upsertStayBooking(source, "rome", { title: "Recorded hotel", confirmation: "REF", url: "https://example.com" });
+  const manual = upsertStayBooking(source, "rome", { title: "Manually recorded hotel" });
+  for (const existing of [original, manual]) {
+    assert.equal(planMappedStayForStop(existing, "rome", place), existing);
+    assert.equal(clearPlannedMappedStayForStop(existing, "rome", place), existing);
+  }
+  const planned = planMappedStayForStop(source, "rome", place);
+  assert.equal(stayBookingForStop(planned, source.stops[1])?.title, place.name);
+  const hotelB = { ...place, id: "second", name: "Second hotel" };
+  assert.equal(clearPlannedMappedStayForStop(planned, "rome", hotelB), planned);
+  const replaced = planMappedStayForStop(planned, "rome", hotelB);
+  assert.equal(stayBookingForStop(replaced, source.stops[1])?.title, "Second hotel");
+  assert.equal(stayBookingForStop(replaced, source.stops[1])?.confirmation, null);
+  assert.equal(stayBookingForStop(clearPlannedMappedStayForStop(replaced, "rome", hotelB), source.stops[1]), undefined);
+});

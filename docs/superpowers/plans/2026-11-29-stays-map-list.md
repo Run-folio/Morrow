@@ -1,0 +1,2 @@
+# Stays map and list
+Approved mockup: one selection in a photo-free comparison rail and a numbered map. Mobile uses a List / Map switch with the selected property's card below the map. Keep trip stop dates, local inventory, and the affiliate fallback. Move booking links below planning actions; never claim a reservation was made. Protect pre-existing recorded accommodation. Verify rendering, shared selection, stop changes, and booking write safety before pushing only to staging.

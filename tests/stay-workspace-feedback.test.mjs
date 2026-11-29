@@ -80,7 +80,8 @@ test("a failed room-availability lane is explained and retryable beside usable m
   assert.match(html, /Couldn’t check room availability/);
   assert.match(html, /Retry stay search/);
   assert.match(html, /Synthetic Kyoto guesthouse/);
-  assert.match(html, /Photos unavailable/);
+  assert.doesNotMatch(html, /Photos unavailable/);
+  assert.match(html, /data-stay-card="synthetic-kyoto"/);
   assert.doesNotMatch(html, /Couldn’t load stays|Current availability found|BOOKING.COM LIVE INFO/);
   for (const inventory of ["unconfigured", "not-requested", "empty"]) {
     const inactive = render({status:"ready", inventory, candidates:[candidate]});

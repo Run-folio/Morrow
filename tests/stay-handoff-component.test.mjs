@@ -6,7 +6,7 @@ const require = createRequire(import.meta.url);
 const { build } = require("esbuild");
 const script = (await build({ entryPoints: ["components/easyt/trip-stay-handoff.tsx"], bundle: true, write: false, format: "cjs", platform: "node", packages: "external", jsx: "automatic", plugins: [{name:"handoff-runtime",setup(builder) {
   builder.onResolve({filter:/^react$/},()=>({path:"react",namespace:"hooks"}));
-  builder.onLoad({filter:/.*/,namespace:"hooks"},()=>({contents:`export const forwardRef=f=>globalThis.__react.forwardRef(f); export const useState=v=>{const i=globalThis.__index++;globalThis.__state[i]??=v;return [globalThis.__state[i],n=>globalThis.__state[i]=n]};export const useRef=v=>({current:v});export const useEffect=()=>{};export const useLayoutEffect=()=>{};export const useCallback=f=>f;export const useId=()=>"handoff";`}));
+  builder.onLoad({filter:/.*/,namespace:"hooks"},()=>({contents:`export const Children=globalThis.__react.Children; export const forwardRef=f=>globalThis.__react.forwardRef(f); export const useState=v=>{const i=globalThis.__index++;globalThis.__state[i]??=v;return [globalThis.__state[i],n=>globalThis.__state[i]=n]};export const useRef=v=>({current:v});export const useEffect=()=>{};export const useLayoutEffect=()=>{};export const useCallback=f=>f;export const useId=()=>"handoff";`}));
   builder.onResolve({filter:/\.module\.css$/},args=>({path:args.path,namespace:"css"}));
   builder.onLoad({filter:/.*/,namespace:"css"},()=>({contents:"export default new Proxy({}, {get:(_,key)=>String(key)});"}));
   builder.onResolve({filter:/^@\/lib\/analytics$/},()=>({path:"analytics",namespace:"analytics"}));

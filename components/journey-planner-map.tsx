@@ -901,7 +901,8 @@ export function JourneyPlannerMap({
         element.type = "button";
         element.className = `planner-map__local-place is-${place.kind} is-${place.state} ${place.selectionId === selectedMapResult?.selectionId ? "is-active" : ""} ${place.selectionId === previewedMapResultId ? "is-preview" : ""}`;
         element.dataset.mapResultId = place.selectionId;
-        element.setAttribute("aria-label", `Show ${place.name}, ${place.state === "scheduled" ? "Planned" : place.state === "saved" ? "Saved" : "result"}`);
+        if (place.markerNumber !== undefined) element.dataset.numberedResult = "";
+        element.setAttribute("aria-label", `Show ${place.markerNumber === undefined ? "" : `${place.markerNumber}. `}${place.name}, ${place.state === "scheduled" ? "Planned" : place.state === "saved" ? "Saved" : "result"}`);
         element.setAttribute("aria-pressed", String(place.selectionId === selectedMapResult?.selectionId));
         element.title = `${place.name} · ${place.state === "scheduled" ? "Planned" : place.state === "saved" ? "Saved" : "result"}`;
         element.addEventListener("pointerenter", () => onPreviewMapResultRef.current?.(place));
@@ -909,7 +910,8 @@ export function JourneyPlannerMap({
         element.addEventListener("focus", () => onPreviewMapResultRef.current?.(place));
         element.addEventListener("blur", () => onPreviewMapResultRef.current?.(null));
         const PlaceIcon = place.kind === "stay" ? BedDouble : place.kind === "eat" ? Utensils : Landmark;
-        element.innerHTML = renderToStaticMarkup(<><PlaceIcon aria-hidden="true" /><span>{place.state === "scheduled" ? "Planned" : place.state === "saved" ? "Saved" : place.price ? `${place.price.currency} ${Math.round(place.price.total)}` : place.kind === "stay" ? "Stay" : place.kind === "eat" ? "Eat" : "See"}</span></>);
+        if (place.markerNumber !== undefined) element.textContent = String(place.markerNumber);
+        else element.innerHTML = renderToStaticMarkup(<><PlaceIcon aria-hidden="true" /><span>{place.state === "scheduled" ? "Planned" : place.state === "saved" ? "Saved" : place.price ? `${place.price.currency} ${Math.round(place.price.total)}` : place.kind === "stay" ? "Stay" : place.kind === "eat" ? "Eat" : "See"}</span></>);
         bindMapMarkerActivation(element, () => { interruptMapCamera(map as unknown as MapCamera); currentCameraRequestRef.current = null; onMapResultSelectRef.current?.(place); });
         return new maplibregl.Marker({ element, anchor: "bottom" }).setLngLat(place.coordinates).addTo(map);
       });

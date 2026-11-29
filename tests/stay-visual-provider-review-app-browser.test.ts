@@ -53,27 +53,23 @@ test("live mapped Stay remains property-true, stop-scoped and durable across pro
       const first = payload.places[0] as { id: string; name: string };
       const card = page.getByRole("article").filter({ has: page.getByRole("button", { name: `Open details for ${first.name}` }) });
       await card.waitFor({ state: "visible", timeout: 20_000 });
-      await page.getByRole("region", { name: "Stay map" }).getByText("Opening detailed map").waitFor({ state: "hidden", timeout: 30_000 });
-      assert.match(await card.innerText(), /Availability to check/);
       assert.doesNotMatch(await card.innerText(), /for your dates|Current availability found/);
       if (capture) await page.screenshot({ path: `${capture}/stay-live-${width}-list-map.png`, fullPage: true });
       await card.getByRole("button", { name: `Open details for ${first.name}` }).click();
-      const detail = page.locator('[data-recommendation-detail-kind="accommodation"]');
-      await detail.getByText(first.name, { exact: true }).waitFor();
+      const detail = page.getByRole("dialog", { name: `Details for ${first.name}` });
+      await detail.getByText("Property details").click();
       assert.match(await detail.innerText(), /OpenStreetMap/);
       assert.match(await detail.innerText(), /Not checked/);
-      assert.match(await detail.innerText(), /Opening it does not choose or book this stay/);
-      const outbound = detail.locator('a[data-affiliate-provider="trip.com"]');
+      const outbound = detail.locator('a[data-affiliate-provider="trip.com"]').first();
       assert.equal(await outbound.getAttribute("target"), "_blank");
       assert.match(await outbound.getAttribute("rel") ?? "", /sponsored.*noopener.*noreferrer/);
       assert.doesNotMatch(await outbound.getAttribute("href") ?? "", new RegExp(encodeURIComponent(first.name), "i"), "the current partner link is generic, not an exact-property handoff");
       if (capture) await page.screenshot({ path: `${capture}/stay-live-${width}-detail.png`, fullPage: true });
-      await page.getByRole("button", { name: `Close details for ${first.name}` }).click();
-      await card.getByRole("button", { name: "Choose stay" }).click();
-      await card.getByText("Chosen", { exact: true }).first().waitFor();
+      await detail.getByRole("button", { name: "Add to trip" }).click();
+      await detail.getByText("Planned · Not booked").waitFor();
       if (capture) await page.screenshot({ path: `${capture}/stay-live-${width}-chosen.png`, fullPage: true });
       await page.reload({ waitUntil: "domcontentloaded" });
-      await page.getByRole("article").filter({ has: page.getByRole("button", { name: `Open details for ${first.name}` }) }).getByText("Chosen", { exact: true }).first().waitFor({ timeout: 20_000 });
+      await page.getByRole("article").filter({ has: page.getByRole("button", { name: `Open details for ${first.name}` }) }).getByText("Planned · Not booked", { exact: true }).first().waitFor({ timeout: 20_000 });
       const entries = await page.evaluate(() => Object.entries(localStorage)) as [string, string][];
       const saved = loadTripRecoveryFromStorage({
         get length() { return entries.length; }, key(index: number) { return entries[index]?.[0] ?? null; },
