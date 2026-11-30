@@ -1,3 +1,4 @@
+import { isPersonalPlanList } from "./personal-plans.ts";
 import { validRetainedAuthoredContent } from "./trip-retained-authored-content.ts";
 import { defaultTripIntent, type CanonicalEasyTTrip, type EasyTTrip, type JourneyEndSelection, type JourneyEndpointPlace, type RouteIntent } from "./trip.ts";
 import { routeIntentFromLegacyTrip } from "./trip-route-intent.ts";
@@ -157,6 +158,7 @@ export function readTripDocument(value: unknown): TripDocumentReadResult {
   if (shortlist !== undefined && (!Array.isArray(shortlist) || shortlist.some(item => !object(item)
     || typeof item.stopId !== "string" || typeof item.destinationKey !== "string" || typeof item.placeId !== "string" || typeof item.name !== "string"
     || !["openstreetmap", "booking-demand", "morrovia-curated"].includes(String(item.provider))))) return invalid("brief.stayShortlist");
+  if (value.brief.personalPlans !== undefined && !isPersonalPlanList(value.brief.personalPlans)) return invalid("brief.personalPlans");
   if (!validRetainedAuthoredContent(value.brief.retainedAuthoredContent)) return invalid("brief.retainedAuthoredContent");
   const work = object(value.brief.cascadeStatus) ? value.brief.cascadeStatus.routeReconciliation : undefined;
   if (work !== undefined) {

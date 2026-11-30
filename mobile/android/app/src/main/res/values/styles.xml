@@ -1,0 +1,10 @@
+<resources>
+ <style name="MorroviaPlanner" parent="@android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:windowBackground">#161342</item>
+  <item name="android:windowSplashScreenBackground">#161342</item>
+  <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_clear</item>
+  <item name="android:windowSplashScreenAnimationDuration">0</item>
+  <item name="android:statusBarColor">#161342</item>
+  <item name="android:navigationBarColor">#FBFAFF</item>
+ </style>
+</resources>

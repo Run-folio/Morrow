@@ -394,6 +394,18 @@ export type TripChange = {
   changedAt: string;
 };
 
+/** A traveller-authored local-time plan; binding stays immutable if its calendar day later changes. */
+export type PersonalPlan = {
+  id: string;
+  dayId: string;
+  stopId: string;
+  date: string;
+  title: string;
+  startsAt: string;
+  location: string;
+  notes: string;
+};
+
 export type TripBrief = {
   retainedAuthoredContent?: { version: 1; entries: RetainedAuthoredStopContent[] };
   /** Next calendar-slot generation; Undo/consumption never reuse retired IDs. */
@@ -431,6 +443,8 @@ export type TripBrief = {
   dayNotes?: Record<number, string[]>;
   /** Only traveller-authored itinerary rows are editable; generated suggestions remain read-only. */
   customActivities?: Record<number, string[]>;
+  /** Server-owned records. A missing day/stop binding does not delete or move a plan. */
+  personalPlans?: PersonalPlan[];
   /** Canonical stop-bound discovery choices, whether saved or assigned to a day. */
   itineraryIdeas?: Array<ItineraryIdea | GooglePlaceReferenceIdea>;
   /** First-build invitation, bound to this trip so a clone cannot inherit eligibility. */
@@ -576,6 +590,10 @@ export type TripBooking = {
   };
   /** Explicit unmark keeps this record and its optional details for later. */
   travellerMarkedBooked?: boolean;
+  /** Android declaration receipt identity, scoped to the original owned trip. */
+  mobileTransportMarkOperationId?: string;
+  /** The exact saved planning date approved by the traveller, not a supplier schedule. */
+  mobileTransportDepartureDate?: string;
   /** Provenance for an explicitly confirmed provider-neutral import. */
   importDetails?: {
     candidateId: string;

@@ -1,8 +1,9 @@
 import {SPREADSHEET_IMPORT_PARSER_VERSION} from "./spreadsheet-import.ts";
 import type { CanonicalRouteEndpoint, EasyTTrip, TripBooking, TripLeg, TripStop } from "./trip.ts";
 import { effectiveTripLeg } from "./transport-mode-choice.ts";
+import { endEndpointForTrip, originEndpointForTrip, routeEndpointForLeg } from "./trip-legs.ts";
+import { itineraryDateForLeg } from "./itinerary-transport-date.ts";
 import { parseIsoDate } from "./trip-lifecycle.ts";
-import { routeEndpointForLeg } from "./trip-legs.ts";
 
 export type TravellerTransportDetails = { confirmation?: string; url?: string; note?: string };
 
@@ -31,11 +32,51 @@ function bindingMatches(a: NonNullable<TripBooking["transportLegBinding"]>, b: N
     && comparable(a.fromLabel) === comparable(b.fromLabel) && comparable(a.toLabel) === comparable(b.toLabel);
 }
 
+const strictDate = (value: string | null | undefined): value is string => Boolean(value && value.length === 10 && parseIsoDate(value));
+
+/** Same-day planning boundary only. The agenda normally projects an arrival
+ * date; it becomes a markable departure date only when both sides agree. */
+export function canonicalTransportPlanningDepartureDate(
+  trip: EasyTTrip, source: TripLeg,
+  effective?: { leg: TripLeg; from: CanonicalRouteEndpoint; to: CanonicalRouteEndpoint; date: string | null; dayNumber: number | null },
+): string | null {
+  const leg = effective?.leg ?? effectiveTripLeg(trip,source);
+  const from = effective?.from ?? routeEndpointForLeg(trip,leg,"from");
+  const to = effective?.to ?? routeEndpointForLeg(trip,leg,"to");
+  if (!from || !to || !from.name.trim() || !to.name.trim() || from.id === to.id || !strictDate(trip.startDate) || !strictDate(trip.endDate)) return null;
+  const impact = leg.routeMetadata.transferImpact;
+  if (impact && typeof impact === "object" && "occursOvernight" in impact && impact.occursOvernight === true) return null;
+  if ((leg.doorToDoorMinutes ?? leg.durationMinutes ?? 0) >= 1440) return null;
+
+  const local = (id: string) => {
+    const matches = trip.stops.filter((stop) => stop.id === id);
+    return matches.length === 1 ? matches[0] : null;
+  };
+  const prior = from.kind === "stop" && from.id === leg.fromStopId ? local(from.id) : null;
+  const next = to.kind === "stop" && to.id === leg.toStopId ? local(to.id) : null;
+  const departure = prior ? prior.departureDate
+    : from.kind === "origin" && from.id === leg.fromStopId && from.id === originEndpointForTrip(trip).id ? trip.startDate : null;
+  const arrival = next ? next.arrivalDate
+    : to.kind === "end" && to.id === leg.toStopId && to.id === endEndpointForTrip(trip)?.id ? trip.endDate : null;
+  const agenda = effective ?? itineraryDateForLeg(trip,leg,to);
+  if (!strictDate(departure) || !strictDate(arrival) || departure < trip.startDate || departure > trip.endDate
+    || departure !== arrival || agenda.date !== departure || (prior && strictDate(prior.arrivalDate) && prior.arrivalDate > departure)) return null;
+  if (agenda.dayNumber !== null) {
+    const number = (Date.parse(departure+"T00:00:00Z") - Date.parse(trip.startDate+"T00:00:00Z")) / 86_400_000 + 1;
+    const exact = trip.planItems.filter((item) => item.dayNumber === agenda.dayNumber && item.stopId === leg.toStopId);
+    if (agenda.dayNumber !== number || exact.length !== 1 || exact[0]?.date !== departure) return null;
+  }
+  return departure;
+}
+
 export function travellerTransportBookingForLeg(trip: EasyTTrip, leg: TripLeg) {
   const expected = currentBinding(trip, leg);
   if (!expected) return null;
   return (trip.brief.bookings ?? []).find((booking) => booking.type === "transport"
-    && booking.transportLegBinding && bindingMatches(booking.transportLegBinding, expected)) ?? null;
+    && booking.transportLegBinding && bindingMatches(booking.transportLegBinding, expected)
+    && (booking.mobileTransportMarkOperationId === undefined && booking.mobileTransportDepartureDate === undefined
+      || (strictDate(booking.mobileTransportDepartureDate)
+        && booking.mobileTransportDepartureDate === canonicalTransportPlanningDepartureDate(trip,leg)))) ?? null;
 }
 
 export function travellerTransportBookingMismatchForLeg(trip: EasyTTrip, leg: TripLeg) {

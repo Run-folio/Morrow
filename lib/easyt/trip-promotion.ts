@@ -2,6 +2,7 @@ import type { EasyTTrip, TripLeg } from "./trip";
 import { normalizeLegacyGeneratedDayContext } from "./itinerary-generated-context.ts";
 import { reconcileLegacyTransportLeg } from "./transport-leg-compatibility.ts";
 import { prepareTripDocumentForWrite } from "./trip-document.ts";
+import { withoutPersonalPlans } from "./personal-plans.ts";
 import { routeProjectionInputKey } from "./trip-route-intent.ts";
 import { remapBuilderReconciliationIdentity } from "./trip-builder-reconciliation.ts";
 import type { CanonicalEasyTTrip } from "./trip.ts";
@@ -32,7 +33,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** Remap durable stop identities in typed fields and forward-compatible metadata. */
 function remapNestedStopReferences(value: unknown, stopIds: StopIdMap, key?: string): unknown {
-  if (key === "retainedAuthoredContent" && validRetainedAuthoredContent(value)) return structuredClone(value);
+  if (key === "personalPlans" || key === "retainedAuthoredContent" && validRetainedAuthoredContent(value)) return structuredClone(value);
   if (typeof value === "string" && key && singleStopReferenceKeys.has(key)) {
     return remappedStopId(value, stopIds);
   }
@@ -113,7 +114,7 @@ export function remapTripStopReferences(trip: EasyTTrip, stopIds: StopIdMap, ide
 }
 
 function collectNestedStopReferences(value: unknown, references: string[], key?: string) {
-  if (key === "retainedAuthoredContent" && validRetainedAuthoredContent(value)) return;
+  if (key === "personalPlans" || key === "retainedAuthoredContent" && validRetainedAuthoredContent(value)) return;
   if (typeof value === "string" && key && singleStopReferenceKeys.has(key)) {
     references.push(value);
     return;
@@ -387,12 +388,12 @@ export function tripBuildDocumentsCanonicalEquivalent(
     === JSON.stringify(stableJsonValue(canonicalForComparison));
 }
 
-/** Build a fresh ownerless draft copy before the existing promotion boundary claims it. */
+/** Build an ownerless route copy. Private plans are not shared or rebound to new occurrences. */
 export function duplicateTripDocument(
   source: EasyTTrip,
   input: { id: string; now: string; nextId: () => string; title?: string },
 ): EasyTTrip {
-  source = prepareTripDocumentForWrite(source);
+  source = prepareTripDocumentForWrite(withoutPersonalPlans(source));
   const title = input.title ?? `${source.title} copy`;
   const stopIds = new Map(source.stops.map((stop) => [stop.id, `${input.id}-stop-${input.nextId()}`]));
   const remapped = remapTripStopReferences({

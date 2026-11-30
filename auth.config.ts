@@ -1,3 +1,5 @@
+import { androidHandoffEnabled } from "./lib/easyt/mobile/android-auth-policy";
+import { androidHandoffPlugin } from "./lib/easyt/mobile/android-auth-plugin";
 import { betterAuth } from "better-auth";
 import { Pool } from "pg";
 import {
@@ -27,7 +29,7 @@ function createAuth(databaseUrl: string, secret: string) {
     secret,
     database: new Pool({ connectionString: databaseUrl }),
     verification: MORROVIA_EMAIL_VERIFICATION_STORAGE,
-    plugins: [morroviaEmailVerificationSingleUse()],
+    plugins: [morroviaEmailVerificationSingleUse(), ...(androidHandoffEnabled() ? [androidHandoffPlugin()] : [])],
     account: {
       // Better Auth remains the sole account/linking owner. New and refreshed
       // OAuth token fields are encrypted with the Better Auth secret.

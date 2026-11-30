@@ -15,8 +15,17 @@ import {
   EasyTTripSaveConflictError,
   nextTripUpdatedAt,
 } from "./trip-continuity";
-import type { EasyTTrip } from "./trip";
+import type { EasyTTrip, PersonalPlan } from "./trip";
+import { personalPlanDecision, personalPlanEditDecision, withoutPersonalPlans, type PersonalPlanCreate, type PersonalPlanDecision,
+  type PersonalPlanEdit, type PersonalPlanEditDecision } from "./personal-plans.ts";
+import { creationIntentDigest, editIntentDigest } from "./personal-plan-receipts.server.ts";
+import { prepareMobileViatorPlacement, replayMobileViatorPlacement, validMobileViatorOperation, withoutMobileViatorOperationMarkers,
+  type MobileViatorPlacement, type MobileViatorPlacementResult, type MobileViatorReceipt } from "./mobile/activity-placement.ts";
 import { requireReadableTripDocument, prepareTripDocumentForWrite } from "./trip-document.ts";
+import { mobileTransportMarkIntentDigest, prepareMobileTransportMark, readMobileTransportMarkInput, replayMobileTransportMark,
+  withoutMobileTransportMarkReceipts, type MobileTransportMarkInput, type MobileTransportMarkReceipt, type MobileTransportMarkResult } from "./mobile/transport-mark.ts";
+import { prepareMobileStay, replayMobileStay, validMobileStayOperation, withoutMobileStayMarkers,
+  type MobileStayPlan, type MobileStayPlanResult, type MobileStayReceipt } from "./mobile/stay-placement.ts";
 import { normalizeLegacyGeneratedDayContext } from "./itinerary-generated-context.ts";
 import { normalizedLegEndpoints } from "./trip-persistence";
 import { resolveTripTransferJourneys } from "./multimodal-transfer-resolution.server";
@@ -368,13 +377,51 @@ export async function saveTripForOwner(
   // namespace them before persistence and update every relation atomically.
   // The incoming updatedAt remains the compare-and-swap token; only the
   // repository issues the next token after the update has won.
-  const normalizedTrip = normalizeLegacyGeneratedDayContext(prepareTripDocumentForWrite(trip));
+  const normalizedTrip = normalizeLegacyGeneratedDayContext(prepareTripDocumentForWrite(withoutPersonalPlans(trip)));
   const routedTrip = await resolveTripTransferJourneys(normalizedTrip);
   const document = canonicalTripForOwner(ownerId, routedTrip, nextTripUpdatedAt(trip.updatedAt));
   const documentJson = JSON.stringify(document);
   const transactionResults = await sql.transaction((tx) => [
     tx`select pg_advisory_xact_lock(hashtextextended(${document.id}, 0))`,
-    tx`select set_config('morrovia.save_document', ${documentJson}, true), set_config('morrovia.save_won', 'false', true)`,
+    // Older documents may omit receipt metadata. Restore it only for the same
+    // exact persisted transport binding; don't resurrect deleted or rebound
+    // bookings or trust native fields first supplied by an ordinary web PUT.
+    tx`
+      with proposed as (select ${documentJson}::jsonb as value),
+      stored as (
+        select document #> '{brief,personalPlans}' as plans, document #> '{brief,bookings}' as bookings
+        from easyt_trips where id = ${document.id} and owner_id = ${ownerId} and deleted_at is null
+      ), protected as (
+        select (case when stored.plans is null then proposed.value
+          else jsonb_set(proposed.value, '{brief,personalPlans}', stored.plans, true) end) as value, stored.bookings
+        from proposed left join stored on true
+      )
+      select set_config('morrovia.save_document',
+        (case when jsonb_typeof(protected.value #> '{brief,bookings}') = 'array' then
+          jsonb_set(protected.value, '{brief,bookings}', coalesce((
+            select jsonb_agg(
+              case when jsonb_typeof(incoming.entry) <> 'object' then incoming.entry
+                else (incoming.entry - 'mobileTransportMarkOperationId' - 'mobileTransportDepartureDate')
+                  || jsonb_strip_nulls(jsonb_build_object(
+                    'mobileTransportMarkOperationId', existing.entry -> 'mobileTransportMarkOperationId',
+                    'mobileTransportDepartureDate', existing.entry -> 'mobileTransportDepartureDate'
+                  )) end order by incoming.position
+            )
+            from jsonb_array_elements(protected.value #> '{brief,bookings}') with ordinality incoming(entry,position)
+            left join lateral (
+              select original.entry from jsonb_array_elements(
+                case when jsonb_typeof(protected.bookings) = 'array' then protected.bookings else '[]'::jsonb end
+              ) original(entry)
+              where incoming.entry ->> 'type' = 'transport' and original.entry ->> 'type' = 'transport'
+                and incoming.entry ->> 'id' = original.entry ->> 'id'
+                and jsonb_typeof(incoming.entry -> 'transportLegBinding') = 'object'
+                and incoming.entry -> 'transportLegBinding' = original.entry -> 'transportLegBinding'
+              limit 1
+            ) existing on true
+          ), '[]'::jsonb), true) else protected.value end)::text, true),
+        set_config('morrovia.save_won', 'false', true)
+      from protected
+    `,
     tx`
       with saved as (update easyt_trips
       set title = ${document.title},
@@ -384,7 +431,7 @@ export async function saveTripForOwner(
         status = case when document ->> 'status' = 'planned' and ${document.status} = 'draft' then 'planned' else ${document.status} end,
         pace = ${document.brief.pace},
         currency = ${document.currency},
-        brief = ${JSON.stringify(document.brief)},
+        brief = current_setting('morrovia.save_document')::jsonb -> 'brief',
         document = jsonb_set(
           current_setting('morrovia.save_document')::jsonb,
           '{status}',
@@ -542,6 +589,421 @@ export async function saveTripForOwner(
   );
 }
 
+type PersonalPlanConflict = Exclude<PersonalPlanDecision, "create" | "already-saved"> | "schema-changed" | "superseded";
+export type PersonalPlanWriteResult =
+  | { outcome: "created" | "already-saved"; trip: EasyTTrip; plan: PersonalPlan }
+  | { outcome: "not-found" }
+  | { outcome: "conflict"; reason: PersonalPlanConflict };
+
+/** Narrow JSON append: no route resolution/provider calls or rebuilding normalized child rows. */
+export async function createPersonalPlanForOwner(
+  ownerId: string,
+  tripId: string,
+  input: PersonalPlanCreate,
+): Promise<PersonalPlanWriteResult> {
+  const sql = getEasyTDatabase();
+  const read = async () => {
+    const rows = (await sql`
+      select document, schema_version as version
+      from easyt_trips
+      where id = ${tripId} and owner_id = ${ownerId} and deleted_at is null
+      limit 1
+    `) as Array<TripDocumentRow & { version: number }>;
+    const row = rows[0];
+    if (!row) return null;
+    const trip = requireReadableTripDocument(row.document);
+    return trip.id === tripId && trip.ownerId === ownerId ? { trip, version: row.version } : null;
+  };
+  const resolveReplay = async (trip: EasyTTrip, decision: PersonalPlanDecision): Promise<PersonalPlanWriteResult> => {
+    if (decision === "already-saved" || decision === "id-conflict") {
+      // Only a first successful edit creates a capture of the immutable initial
+      // payload. A fresh create with no extant plan never needs this table.
+      const rows = (await sql`
+        select intent_digest as digest
+        from morrovia_personal_plan_receipts
+        where owner_id = ${ownerId} and trip_id = ${tripId}
+          and command_kind = 'creation' and operation_id = ${input.plan.id}::uuid
+      `) as Array<{ digest: string }>;
+      const originalDigest = rows[0]?.digest;
+      if (originalDigest && originalDigest !== creationIntentDigest(input.plan)) {
+        return { outcome: "conflict", reason: "id-conflict" };
+      }
+      if (decision === "already-saved") return { outcome: decision, trip, plan: input.plan };
+      if (originalDigest) return { outcome: "conflict", reason: "superseded" };
+    }
+    return { outcome: "conflict", reason: decision === "create" ? "revision-changed" : decision };
+  };
+  const original = await read();
+  if (!original) return { outcome: "not-found" };
+  if (original.version !== 2) return { outcome: "conflict", reason: "schema-changed" };
+  const decision = personalPlanDecision(original.trip, input);
+  if (decision !== "create") return resolveReplay(original.trip, decision);
+
+  const revision = nextTripUpdatedAt(original.trip.updatedAt);
+  const append = JSON.stringify([input.plan]);
+  const result = await sql.transaction((tx) => [
+    tx`select pg_advisory_xact_lock(hashtextextended(${tripId}, 0))`,
+    tx`
+      update easyt_trips
+      set brief = jsonb_set(document -> 'brief', '{personalPlans}',
+            coalesce(document #> '{brief,personalPlans}', '[]'::jsonb) || ${append}::jsonb, true),
+          document = jsonb_set(jsonb_set(document, '{brief,personalPlans}',
+            coalesce(document #> '{brief,personalPlans}', '[]'::jsonb) || ${append}::jsonb, true),
+            '{updatedAt}', to_jsonb(${revision}::text), true),
+          updated_at = ${revision}
+      where id = ${tripId}
+        and owner_id = ${ownerId}
+        and document ->> 'ownerId' = ${ownerId}
+        and deleted_at is null
+        and schema_version = 2
+        and document ->> 'schemaVersion' = '2'
+        and document ->> 'updatedAt' = ${input.expectedRevision}
+      returning document
+    `,
+  ]);
+  const updated = (result[1] as TripDocumentRow[])[0];
+  if (updated) {
+    return { outcome: "created", trip: requireReadableTripDocument(updated.document), plan: input.plan };
+  }
+
+  // Another request may have won while this one waited on the shared trip lock.
+  // Only the exact still-bound prior intent can acknowledge this request.
+  const canonical = await read();
+  if (!canonical) return { outcome: "not-found" };
+  if (canonical.version !== 2) return { outcome: "conflict", reason: "schema-changed" };
+  return resolveReplay(canonical.trip, personalPlanDecision(canonical.trip, input));
+}
+
+type PersonalPlanEditConflict = Exclude<PersonalPlanEditDecision, "update" | "already-saved" | "not-found"> | "schema-changed";
+type PersonalPlanEditResult =
+  | { outcome: "updated" | "already-saved"; operationId: string; trip: EasyTTrip; plan: PersonalPlan }
+  | { outcome: "not-found" }
+  | { outcome: "conflict"; reason: PersonalPlanEditConflict };
+
+/** Only edit four authored fields. The trip revision fences both the plan and its calendar occurrence. */
+export async function editPersonalPlanForOwner(ownerId: string, tripId: string, input: PersonalPlanEdit): Promise<PersonalPlanEditResult> {
+  const sql = getEasyTDatabase();
+  const intent = editIntentDigest(input);
+  const read = async () => {
+    // Read the private receipt and canonical document from the same database snapshot.
+    const rows = (await sql`
+      select trips.document, trips.schema_version as version, r.operation_id::text as "operationId", r.intent_digest as digest,
+        exists (select 1 from morrovia_personal_plan_receipts newer
+          where newer.owner_id = trips.owner_id and newer.trip_id = trips.id and newer.command_kind = 'edit'
+            and newer.plan_id = r.plan_id and newer.applied_revision > r.applied_revision) as superseded
+      from easyt_trips trips
+      left join morrovia_personal_plan_receipts r on r.owner_id = trips.owner_id and r.trip_id = trips.id
+        and r.command_kind = 'edit' and r.operation_id = ${input.operationId}::uuid
+      where trips.id = ${tripId} and trips.owner_id = ${ownerId} and trips.deleted_at is null
+      limit 1
+    `) as Array<TripDocumentRow & { version: number; operationId: string | null; digest: string | null; superseded: boolean }>;
+    const row = rows[0];
+    if (!row) return null;
+    const trip = requireReadableTripDocument(row.document);
+    return trip.id === tripId && trip.ownerId === ownerId ? { ...row, trip } : null;
+  };
+  const decide = (row: NonNullable<Awaited<ReturnType<typeof read>>>) =>
+    personalPlanEditDecision(row.trip, input, row.operationId
+      ? { matches: row.digest === intent && row.operationId === input.operationId, superseded: row.superseded } : undefined);
+  const finish = (row: Awaited<ReturnType<typeof read>>, decision?: PersonalPlanEditDecision): PersonalPlanEditResult => {
+    if (!row) return { outcome: "not-found" };
+    if (row.version !== 2) return { outcome: "conflict", reason: "schema-changed" };
+    const result = decision ?? decide(row);
+    if (result === "not-found") return { outcome: result };
+    if (result === "already-saved" && row.operationId) {
+      return { outcome: result, operationId: row.operationId, trip: row.trip, plan: input.plan };
+    }
+    return { outcome: "conflict", reason: result === "update" || result === "already-saved" ? "revision-changed" : result };
+  };
+
+  const row = await read();
+  if (!row || row.version !== 2) return finish(row);
+  const decision = decide(row);
+  if (decision !== "update") return finish(row, decision);
+
+  const existing = row.trip.brief.personalPlans!.find(({ id }) => id === input.plan.id)!;
+  const plan = { ...existing, title: input.plan.title, startsAt: input.plan.startsAt, location: input.plan.location, notes: input.plan.notes };
+  const plans = JSON.stringify(row.trip.brief.personalPlans!.map((record) => record.id === plan.id ? plan : record));
+  const revision = nextTripUpdatedAt(row.trip.updatedAt);
+  const saved = await sql.transaction((tx) => [
+    tx`select pg_advisory_xact_lock(hashtextextended(${tripId}, 0))`,
+    tx`
+      with changed as (
+        update easyt_trips
+        set brief = jsonb_set(document -> 'brief', '{personalPlans}', ${plans}::jsonb, true),
+            document = jsonb_set(jsonb_set(document, '{brief,personalPlans}', ${plans}::jsonb, true),
+              '{updatedAt}', to_jsonb(${revision}::text), true),
+            updated_at = ${revision}
+        where id = ${tripId} and owner_id = ${ownerId} and document ->> 'ownerId' = ${ownerId}
+          and deleted_at is null and schema_version = 2 and document ->> 'schemaVersion' = '2'
+          and document ->> 'updatedAt' = ${input.expectedRevision}
+          and not exists (select 1 from morrovia_personal_plan_receipts r where r.owner_id = ${ownerId}
+            and r.trip_id = ${tripId} and r.command_kind = 'edit' and r.operation_id = ${input.operationId}::uuid)
+        returning id, owner_id, document
+      ), baseline as (
+        insert into morrovia_personal_plan_receipts (owner_id, trip_id, command_kind, operation_id, plan_id, intent_digest, applied_revision)
+        select owner_id, id, 'creation', ${plan.id}::uuid, ${plan.id}::uuid, ${creationIntentDigest(existing)}, ${input.expectedRevision}::timestamptz
+        from changed
+        on conflict (owner_id, trip_id, command_kind, operation_id) do nothing
+      ), ack as (
+        insert into morrovia_personal_plan_receipts (owner_id, trip_id, command_kind, operation_id, plan_id, intent_digest, applied_revision)
+        select owner_id, id, 'edit', ${input.operationId}::uuid, ${plan.id}::uuid, ${intent}, ${revision}::timestamptz from changed
+        returning operation_id::text as "operationId"
+      )
+      select changed.document, ack."operationId" from changed cross join ack
+    `,
+  ]);
+  const updated = (saved[1] as Array<TripDocumentRow & { operationId: string }>)[0];
+  if (updated) return { outcome: "updated", operationId: updated.operationId, trip: requireReadableTripDocument(updated.document), plan };
+  return finish(await read());
+}
+
+/**
+ * Plan one approved listing without requesting provider inventory, making a
+ * booking, or rerouting the trip. The calendar row and command receipt share
+ * the same owner-scoped CAS transaction as the canonical document.
+ */
+export async function placeViatorActivityForOwner(
+  ownerId: string, tripId: string, input: MobileViatorPlacement,
+): Promise<MobileViatorPlacementResult> {
+  if (!validMobileViatorOperation(input)) return { outcome: "conflict", reason: "operation-conflict" };
+  const sql = getEasyTDatabase();
+  const read = async () => {
+    // One snapshot observes both the canonical effect and private receipt.
+    const rows = (await sql`
+      select trips.document, trips.schema_version as version,
+        r.operation_id::text as "operationId", r.intent_digest as "intentDigest", r.idea_id as "ideaId", r.product_id as "productId"
+      from easyt_trips trips
+      left join morrovia_mobile_activity_receipts r on r.owner_id = trips.owner_id and r.trip_id = trips.id
+        and r.operation_id = ${input.operationId}::uuid
+      where trips.id = ${tripId} and trips.owner_id = ${ownerId} and trips.deleted_at is null
+      limit 1
+    `) as Array<TripDocumentRow & { version: number; operationId: string | null; intentDigest: string | null; ideaId: string | null; productId: string | null }>;
+    const row = rows[0];
+    if (!row) return null;
+    const trip = requireReadableTripDocument(row.document);
+    if (trip.id !== tripId || trip.ownerId !== ownerId) return null;
+    const receipt: MobileViatorReceipt | null = row.operationId && row.intentDigest && row.ideaId && row.productId
+      ? { operationId: row.operationId, intentDigest: row.intentDigest, ideaId: row.ideaId, productId: row.productId } : null;
+    return { trip, version: row.version, receipt };
+  };
+  const snapshot = await read();
+  if (!snapshot) return { outcome: "not-found" };
+  if (snapshot.version !== 2) return { outcome: "conflict", reason: "schema-changed" };
+  if (snapshot.receipt) return replayMobileViatorPlacement(snapshot.trip, input, snapshot.receipt);
+  const prepared = prepareMobileViatorPlacement(snapshot.trip, input);
+  if (prepared.outcome !== "ready") return prepared;
+
+  const { trip, idea, originalDay, nextDay } = prepared;
+  const brief = JSON.stringify(trip.brief), planItems = JSON.stringify(trip.planItems);
+  const oldNotes = JSON.stringify(originalDay.notes), newNotes = JSON.stringify(nextDay.notes);
+  const revision = nextTripUpdatedAt(snapshot.trip.updatedAt);
+  const result = await sql.transaction((tx) => [
+    tx`select pg_advisory_xact_lock(hashtextextended(${tripId}, 0))`,
+    tx`
+      with owned as materialized (
+        select id, owner_id from easyt_trips
+        where id = ${tripId} and owner_id = ${ownerId} and document ->> 'ownerId' = ${ownerId}
+          and deleted_at is null and schema_version = 2 and document ->> 'schemaVersion' = '2'
+          and document ->> 'updatedAt' = ${input.expectedRevision}
+          and not exists (select 1 from morrovia_mobile_activity_receipts r where r.owner_id = ${ownerId}
+            and r.trip_id = ${tripId} and r.operation_id = ${input.operationId}::uuid)
+        for update
+      ), calendar as materialized (
+        select day.id, day.trip_id from easyt_plan_items day join owned on owned.id = day.trip_id
+        where day.id = ${originalDay.id} and day.stop_id = ${originalDay.stopId} and day.plan_date = ${originalDay.date}
+          and day.day_number = ${originalDay.dayNumber} and day.notes = ${oldNotes}::jsonb
+        for update of day
+      ), changed as (
+        update easyt_trips trips
+        set brief = ${brief}::jsonb,
+            document = jsonb_set(jsonb_set(jsonb_set(trips.document, '{brief}', ${brief}::jsonb, true),
+              '{planItems}', ${planItems}::jsonb, true), '{updatedAt}', to_jsonb(${revision}::text), true),
+            updated_at = ${revision}
+        from owned join calendar on calendar.trip_id = owned.id
+        where trips.id = owned.id and trips.owner_id = owned.owner_id
+        returning trips.id, trips.owner_id, trips.document
+      ), synced as (
+        update easyt_plan_items day set notes = ${newNotes}::jsonb
+        from changed join calendar on calendar.trip_id = changed.id
+        where day.id = calendar.id and day.trip_id = changed.id
+        returning day.trip_id
+      ), ack as (
+        insert into morrovia_mobile_activity_receipts (owner_id, trip_id, operation_id, intent_digest, idea_id, product_id, applied_revision)
+        select changed.owner_id, changed.id, ${input.operationId}::uuid, ${input.intentDigest}, ${idea.id}, ${idea.providerProductId}, ${revision}::timestamptz
+        from changed join synced on synced.trip_id = changed.id
+        returning operation_id::text as "operationId"
+      )
+      select changed.document, ack."operationId" from changed cross join ack
+    `,
+  ]);
+  const updated = (result[1] as Array<TripDocumentRow & { operationId: string }>)[0];
+  if (updated) {
+    const acknowledged = replayMobileViatorPlacement(requireReadableTripDocument(updated.document), input, {
+      operationId: updated.operationId, intentDigest: input.intentDigest, ideaId: idea.id, productId: idea.providerProductId,
+    });
+    return acknowledged.outcome === "already-saved" ? { ...acknowledged, outcome: "added" } : acknowledged;
+  }
+
+  const current = await read();
+  if (!current) return { outcome: "not-found" };
+  if (current.version !== 2) return { outcome: "conflict", reason: "schema-changed" };
+  if (current.receipt) return replayMobileViatorPlacement(current.trip, input, current.receipt);
+  return { outcome: "conflict", reason: current.trip.updatedAt === input.expectedRevision ? "calendar-sync-conflict" : "revision-changed" };
+}
+
+/** Save a mapped possibility, never a booking. No normalized day rows, notes or providers are touched. */
+export async function planMobileStayForOwner(
+  ownerId: string, tripId: string, input: MobileStayPlan,
+): Promise<MobileStayPlanResult> {
+  if (!validMobileStayOperation(input)) return { outcome:"conflict", reason:"operation-conflict" };
+  const sql = getEasyTDatabase();
+  const read = async () => {
+    const rows = (await sql`
+      select trips.document, trips.schema_version as version,
+        r.operation_id::text as "operationId", r.intent_digest as "intentDigest", r.stay_id as "stayId", r.pin_id as "pinId", r.effect_digest as "effectDigest",
+        latest.operation_id::text as "previousOperation", latest.intent_digest as "previousIntent",
+        latest.stay_id as "previousStayId", latest.pin_id as "previousPinId", latest.effect_digest as "previousEffect"
+      from easyt_trips trips
+      left join morrovia_mobile_stay_receipts r on r.owner_id = trips.owner_id and r.trip_id = trips.id
+        and r.operation_id = ${input.operationId}::uuid
+      left join lateral (
+        select prior.operation_id, prior.intent_digest, prior.stay_id, prior.pin_id, prior.effect_digest
+        from morrovia_mobile_stay_receipts prior
+        where prior.owner_id = trips.owner_id and prior.trip_id = trips.id and prior.stop_id = ${input.stopId}
+        order by prior.applied_revision desc limit 1
+      ) latest on true
+      where trips.id = ${tripId} and trips.owner_id = ${ownerId} and trips.deleted_at is null
+      limit 1
+    `) as Array<TripDocumentRow & { version: number; operationId: string | null; intentDigest: string | null; stayId: string | null;
+      pinId: string | null; effectDigest: string | null; previousOperation: string | null; previousIntent: string | null;
+      previousStayId: string | null; previousPinId: string | null; previousEffect: string | null }>;
+    const row = rows[0];
+    if (!row) return null;
+    const trip = requireReadableTripDocument(row.document);
+    if (trip.id !== tripId || trip.ownerId !== ownerId) return null;
+    const receipt: MobileStayReceipt | null = row.operationId && row.intentDigest && row.stayId && row.pinId && row.effectDigest
+      ? { operationId:row.operationId,intentDigest:row.intentDigest,stayId:row.stayId,pinId:row.pinId,effectDigest:row.effectDigest } : null;
+    const previous: MobileStayReceipt | null = row.previousOperation && row.previousIntent && row.previousStayId && row.previousPinId && row.previousEffect
+      ? { operationId:row.previousOperation,intentDigest:row.previousIntent,stayId:row.previousStayId,pinId:row.previousPinId,effectDigest:row.previousEffect } : null;
+    return { trip,version:row.version,receipt,previous };
+  };
+  const snapshot = await read();
+  if (!snapshot) return { outcome:"not-found" };
+  if (snapshot.version !== 2) return { outcome:"conflict",reason:"schema-changed" };
+  if (snapshot.receipt) return replayMobileStay(snapshot.trip,input,snapshot.receipt);
+  const prepared = prepareMobileStay(snapshot.trip,input,snapshot.previous);
+  if (prepared.outcome !== "ready") return prepared;
+
+  const { trip,stay,pin,effectDigest } = prepared;
+  const revision = nextTripUpdatedAt(snapshot.trip.updatedAt);
+  const bookings = JSON.stringify(trip.brief.bookings), pins = JSON.stringify(trip.brief.mapPins);
+  const result = await sql.transaction((tx) => [
+    tx`select pg_advisory_xact_lock(hashtextextended(${tripId}, 0))`,
+    tx`
+      with changed as (
+        update easyt_trips
+        set brief = jsonb_set(jsonb_set(document -> 'brief', '{bookings}', ${bookings}::jsonb, true), '{mapPins}', ${pins}::jsonb, true),
+          document = jsonb_set(jsonb_set(jsonb_set(document, '{brief,bookings}', ${bookings}::jsonb, true),
+            '{brief,mapPins}', ${pins}::jsonb, true), '{updatedAt}', to_jsonb(${revision}::text), true),
+          updated_at = ${revision}
+        where id = ${tripId} and owner_id = ${ownerId} and document ->> 'ownerId' = ${ownerId}
+          and deleted_at is null and schema_version = 2 and document ->> 'schemaVersion' = '2'
+          and document ->> 'updatedAt' = ${input.expectedRevision}
+          and not exists (select 1 from morrovia_mobile_stay_receipts r where r.owner_id = ${ownerId} and r.trip_id = ${tripId}
+            and r.operation_id = ${input.operationId}::uuid)
+        returning id, owner_id, document
+      ), ack as (
+        insert into morrovia_mobile_stay_receipts (owner_id,trip_id,operation_id,intent_digest,stop_id,stay_id,pin_id,effect_digest,applied_revision)
+        select owner_id,id,${input.operationId}::uuid,${input.intentDigest},${input.stopId},${stay.id},${pin.id},${effectDigest},${revision}::timestamptz
+        from changed returning operation_id::text as "operationId"
+      )
+      select changed.document, ack."operationId" from changed cross join ack
+    `,
+  ]);
+  const saved = (result[1] as Array<TripDocumentRow & {operationId:string}>)[0];
+  if (saved) {
+    const verified = replayMobileStay(requireReadableTripDocument(saved.document),input,{
+      operationId:saved.operationId,intentDigest:input.intentDigest,stayId:stay.id,pinId:pin.id,effectDigest,
+    });
+    return verified.outcome === "already-saved" ? { ...verified,outcome:"planned" } : verified;
+  }
+  const current = await read();
+  if (!current) return { outcome:"not-found" };
+  if (current.version !== 2) return { outcome:"conflict",reason:"schema-changed" };
+  if (current.receipt) return replayMobileStay(current.trip,input,current.receipt);
+  return { outcome:"conflict",reason:"revision-changed" };
+}
+
+/** Save the traveller's declaration only. No supplier confirmation, provider lookup or route rewrite. */
+export async function markMobileTransportForOwner(
+  ownerId: string, tripId: string, input: MobileTransportMarkInput,
+): Promise<MobileTransportMarkResult> {
+  if (!readMobileTransportMarkInput(input)) return {outcome:"conflict",reason:"operation-conflict"};
+  const sql = getEasyTDatabase(), intentDigest = mobileTransportMarkIntentDigest(input);
+  const read = async () => {
+    const rows = (await sql`
+      select trips.document, trips.schema_version as version,
+        r.operation_id::text as "operationId", r.intent_digest as "intentDigest", r.booking_id as "bookingId", r.effect_digest as "effectDigest"
+      from easyt_trips trips
+      left join morrovia_mobile_transport_receipts r on r.owner_id = trips.owner_id and r.trip_id = trips.id
+        and r.operation_id = ${input.operationId}::uuid
+      where trips.id = ${tripId} and trips.owner_id = ${ownerId} and trips.deleted_at is null
+      limit 1
+    `) as Array<TripDocumentRow & {version:number;operationId:string|null;intentDigest:string|null;bookingId:string|null;effectDigest:string|null}>;
+    const row = rows[0];
+    if (!row) return null;
+    const trip = requireReadableTripDocument(row.document);
+    if (trip.id !== tripId || trip.ownerId !== ownerId) return null;
+    const receipt: MobileTransportMarkReceipt | null = row.operationId && row.intentDigest && row.bookingId && row.effectDigest
+      ? {operationId:row.operationId,intentDigest:row.intentDigest,bookingId:row.bookingId,effectDigest:row.effectDigest} : null;
+    return {trip,version:row.version,receipt};
+  };
+  const snapshot = await read();
+  if (!snapshot) return {outcome:"not-found"};
+  if (snapshot.version !== 2) return {outcome:"conflict",reason:"schema-changed"};
+  if (snapshot.receipt) return replayMobileTransportMark(snapshot.trip,input,snapshot.receipt);
+  const prepared = prepareMobileTransportMark(snapshot.trip,input);
+  if (prepared.outcome !== "ready") return prepared;
+
+  const {booking,effectDigest} = prepared, revision = nextTripUpdatedAt(snapshot.trip.updatedAt);
+  const bookings = JSON.stringify(prepared.trip.brief.bookings);
+  const result = await sql.transaction((tx) => [
+    tx`select pg_advisory_xact_lock(hashtextextended(${tripId}, 0))`,
+    tx`
+      with changed as (
+        update easyt_trips
+        set brief = jsonb_set(document -> 'brief', '{bookings}', ${bookings}::jsonb, true),
+          document = jsonb_set(jsonb_set(document, '{brief,bookings}', ${bookings}::jsonb, true),
+            '{updatedAt}', to_jsonb(${revision}::text), true), updated_at = ${revision}
+        where id = ${tripId} and owner_id = ${ownerId} and document ->> 'ownerId' = ${ownerId}
+          and deleted_at is null and schema_version = 2 and document ->> 'schemaVersion' = '2'
+          and document ->> 'updatedAt' = ${input.expectedRevision}
+          and not exists (select 1 from morrovia_mobile_transport_receipts r
+            where r.owner_id = ${ownerId} and r.trip_id = ${tripId} and r.operation_id = ${input.operationId}::uuid)
+        returning id, owner_id, document
+      ), ack as (
+        insert into morrovia_mobile_transport_receipts (owner_id,trip_id,operation_id,intent_digest,booking_id,effect_digest,applied_revision)
+        select owner_id,id,${input.operationId}::uuid,${intentDigest},${booking.id},${effectDigest},${revision}::timestamptz
+        from changed returning operation_id::text as "operationId"
+      )
+      select changed.document, ack."operationId" from changed cross join ack
+    `,
+  ]);
+  const saved = (result[1] as Array<TripDocumentRow & {operationId:string}>)[0];
+  if (saved) {
+    const acknowledged = replayMobileTransportMark(requireReadableTripDocument(saved.document),input,{
+      operationId:saved.operationId,intentDigest,bookingId:booking.id,effectDigest,
+    });
+    return acknowledged.outcome === "already-saved" ? {...acknowledged,outcome:"marked"} : acknowledged;
+  }
+  const current = await read();
+  if (!current) return {outcome:"not-found"};
+  if (current.version !== 2) return {outcome:"conflict",reason:"schema-changed"};
+  if (current.receipt) return replayMobileTransportMark(current.trip,input,current.receipt);
+  return {outcome:"conflict",reason:"revision-changed"};
+}
+
 export type TripPromotionResult = {
   trip: EasyTTrip;
   outcome: "promoted" | "already-canonical" | "conflict";
@@ -562,7 +1024,7 @@ export async function promoteTripForOwner(
   }
 
   const sql = getEasyTDatabase();
-  const routedTrip = await resolveTripTransferJourneys(prepareTripDocumentForWrite(trip));
+  const routedTrip = await resolveTripTransferJourneys(prepareTripDocumentForWrite(withoutMobileViatorOperationMarkers(withoutMobileStayMarkers(withoutMobileTransportMarkReceipts(withoutPersonalPlans(trip))))));
   const document = canonicalTripForOwner(ownerId, routedTrip);
   const documentJson = JSON.stringify(document);
   const transactionResults = await sql.transaction((tx) => [
