@@ -42,6 +42,8 @@ export type TripBuilderRouteWorkspaceProps = {
   fixedOrder: boolean;
   routeCheckProposalStopIds: readonly string[] | null;
   nightStatus: BuilderNightStatus;
+  inlineEditor?: ReactNode;
+  footerAction?: ReactNode;
   reviewControl?: ReactNode;
   nightReview?: ReactNode;
   stopReview?: (stopId: string) => ReactNode;
@@ -70,12 +72,6 @@ function mapStop(stop: EasyTTrip["stops"][number]): JourneyStop {
   };
 }
 
-function usableTime(nights: number, transferMinutes: number | null) {
-  if (transferMinutes === null) return null;
-  const transferDays = transferMinutes >= 480 ? 1 : transferMinutes >= 240 ? .5 : transferMinutes >= 120 ? .25 : 0;
-  return Math.max(0, Math.round((nights - transferDays) * 4) / 4);
-}
-
 export function TripBuilderRouteWorkspace({
   canonicalTrip,
   transferAssessments,
@@ -87,6 +83,8 @@ export function TripBuilderRouteWorkspace({
   routeCheckProposalStopIds,
   nightStatus,
   reviewControl,
+  inlineEditor,
+  footerAction,
   nightReview,
   stopReview,
   legReview,
@@ -201,7 +199,7 @@ export function TripBuilderRouteWorkspace({
       <div ref={actionsRoot} className={styles.builderRouteRows} aria-label="Route stops" role="table" aria-colcount={6}>
         <div className={styles.builderRouteColumns} role="row">
           <span role="columnheader" aria-colindex={1} className="sr-only">Reorder</span>
-          <span role="columnheader" aria-colindex={2}>Stop</span><span role="columnheader" aria-colindex={3}>Transfer</span><span role="columnheader" aria-colindex={4}>Nights</span><span role="columnheader" aria-colindex={5}>Usable time</span>
+          <span role="columnheader" aria-colindex={2}>Stop</span><span role="columnheader" aria-colindex={3}>Connection</span><span role="columnheader" aria-colindex={4}>Nights</span><span role="columnheader" aria-colindex={5}>Usable time</span>
           <span role="columnheader" aria-colindex={6} className="sr-only">Actions</span>
         </div>
         <div role="rowgroup">
@@ -212,7 +210,14 @@ export function TripBuilderRouteWorkspace({
             const assessment = leg ? transportAssessmentState(canonicalTrip, leg, evidence) : null;
             const transferMinutes = leg?.doorToDoorMinutes ?? leg?.durationMinutes ?? null;
             const airportAssumption = airportAssumptionForLeg(leg);
-            const usableDays = usableTime(stop.nights ?? 0, transferMinutes);
+            // A transfer duration alone does not tell us what portion of a day is usable.
+            // Only show a labelled planning estimate from the route engine's qualified loss assessment.
+            const usableDays = !preview?.ok && assessment==='supported' && leg?.scheduleNeedsChecking!==true
+              && leg?.confidence!=='low' && leg?.confidence!=='unknown' && typeof leg?.usableDayLoss==='number'
+              && Number.isFinite(leg.usableDayLoss) && leg.usableDayLoss>=0 && leg.usableDayLoss<=1 && (stop.nights??0)>0
+              ? Math.max(0,Math.round(((stop.nights??0)-leg.usableDayLoss)*4)/4):null;
+            const missingTime = !stop.nights ? 'Set nights first' : !leg && index===0 ? 'Arrival time needed'
+              : !leg || assessment!=='supported' ? 'Transport not confirmed' : 'Travel times needed';
             const needsNights = (stop.nights ?? 0) === 0;
             const stopNotice = stopReview?.(stop.id);
             const isLocked = fixedOrder || locked.has(stop.id);
@@ -263,14 +268,14 @@ export function TripBuilderRouteWorkspace({
               </div>
               <div className={styles.builderRouteUsable} data-usable-warning={!needsNights && usableDays !== null && usableDays < 1 || undefined} role="cell" aria-colindex={5}>
                 <span className={styles.mobileFieldLabel}>Usable time</span>
-                <strong>{usableDays === null ? "To confirm" : `~${usableDays} ${usableDays === 1 ? "day" : "days"}`}</strong>
+                <strong>{usableDays === null ? missingTime : `~${usableDays} ${usableDays === 1 ? "day" : "days"}`}</strong>
                 {!needsNights && usableDays !== null && usableDays < 1 ? <AlertTriangle aria-label="Compressed stop" /> : null}
               </div>
               <div className={styles.builderRouteActionsCell} role="cell" aria-colindex={6}>
                 <details data-stop-actions name={menuGroup} className={styles.builderRouteActions} onClick={(event) => event.stopPropagation()}>
-                  <summary aria-label={`Actions for ${stop.name}`}><MoreHorizontal aria-hidden="true" /></summary>
+                  <summary aria-label={presentedTrip.stops.filter(item=>item.name===stop.name).length>1?`Actions for ${stop.name}, stop ${index+1}`:`Actions for ${stop.name}`}><MoreHorizontal aria-hidden="true" /></summary>
                   <div>
-                    <dl className={styles.builderStopFacts}><dt>Country</dt><dd>{stop.country || "To confirm"}</dd><dt>Usable time</dt><dd>{usableDays === null ? "To confirm" : `~${usableDays} ${usableDays === 1 ? "day" : "days"}`}</dd></dl>
+                    <dl className={styles.builderStopFacts}><dt>Country</dt><dd>{stop.country || "To confirm"}</dd><dt>Usable time</dt><dd>{usableDays === null ? missingTime : `~${usableDays} ${usableDays === 1 ? "day" : "days"}`}</dd></dl>
                     {reorder.canMoveFromMenu(stop.id, index - 1) && <MotionButton type="button" onClick={(event) => { return completeBuilderMenuMove(event.currentTarget, () => reorder.moveFromMenu(stop.id, index - 1), () => currentScopeRef.current === scopeKey); }}>Move earlier</MotionButton>}
                     {reorder.canMoveFromMenu(stop.id, index + 1) && <MotionButton type="button" onClick={(event) => { return completeBuilderMenuMove(event.currentTarget, () => reorder.moveFromMenu(stop.id, index + 1), () => currentScopeRef.current === scopeKey); }}>Move later</MotionButton>}
                     <MotionButton type="button" disabled={locked.has(stop.id)} onClick={(event) => { const menu = event.currentTarget.closest("details"); if (menu) { menu.open = false; menu.querySelector("summary")?.focus(); } onRemoveStop(stop.id); }}>Remove stop</MotionButton>
@@ -306,9 +311,11 @@ export function TripBuilderRouteWorkspace({
             <div className={styles.builderRouteUsable} role="cell" aria-colindex={5} aria-label="Not an overnight stop">—</div>
             <div className={styles.builderRouteActionsCell} role="cell" aria-colindex={6} />
           </div> : null}
+          {inlineEditor?<div role="row"><div role="cell" aria-colindex={1} aria-colspan={6}>{inlineEditor}</div></div>:null}
           <div className={styles.builderRouteNightProgress} data-builder-night-progress role="row">
             <div role="cell" aria-colindex={1} aria-colspan={6}>
               <span role="status" aria-live="polite" aria-atomic="true">{builderNightProgressLabel(nightStatus)}</span>
+              {footerAction}
             </div>
           </div>
         </div>

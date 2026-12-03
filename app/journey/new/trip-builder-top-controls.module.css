@@ -36,3 +36,10 @@
 .summaryContent strong { font: var(--morrovia-type-control); color: var(--morrovia-ink); }
 .summaryContent span { font: var(--morrovia-type-fine-print); color: var(--morrovia-muted); }
 .summary > button { flex: none; }
+
+.root:has(> .summary) { padding: 0; gap: 0; }
+.root:has(> .summary) .fullDetails { padding: 16px; gap: 18px; }
+.summary { width: 100%; display: grid; grid-template-columns: 22px 1fr 20px; padding: 12px 18px; border: 0; border-radius: inherit; background: var(--morrovia-paper); text-align: start; color: var(--morrovia-ink); cursor: pointer; }
+.summary svg { width: 20px; height: 20px; color: var(--morrovia-action); }
+.summary:focus-visible { outline: 2px solid var(--morrovia-focus-ring); outline-offset: 2px; }
+.summary[aria-expanded="true"] .summaryChevron { transform: rotate(180deg); }
