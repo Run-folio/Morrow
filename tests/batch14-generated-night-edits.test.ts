@@ -112,3 +112,20 @@ test('a requested planning-area budget is shared only by its generated member ba
  assert.equal(reduced.stops.find(stop=>stop.id==='kyoto')?.nights,7);
  assert.equal(reduced.brief.intent.route.destinations[0]?.requestedNights,7);
 });
+
+test('inline add spends one spare night, never redistributes flexible nights or merges a repeat visit',()=>{
+ let t=fixture();t=edit(t,{kind:'nights',stopId:'kyoto',intentId:'intent:kyoto',nights:5});
+ const repeat={...t.stops[0]!,id:'tokyo-again',order:2,nights:1};
+ const command={kind:'add-destination',nightPolicy:'use-one-spare',intent:{...t.brief.intent.route.destinations[0]!,id:'tokyo-return',requestedNights:1,stopIds:[repeat.id]},stop:repeat} satisfies BuilderAcceptedEdit;
+ const result=edit(t,command);
+ assert.deepEqual(result.stops.map(s=>[s.id,s.nights]),[['tokyo',7],['kyoto',5],['tokyo-again',1]]);
+ assert.deepEqual([result.startDate,result.endDate],[t.startDate,t.endDate]);
+});
+test('inline add fails closed with a full budget or a remaining night held by a source request',()=>{
+ for(const held of [false,true]){
+  let t=fixture();if(held){t=edit(t,{kind:'nights',stopId:'kyoto',intentId:'intent:kyoto',nights:6});t.brief.intent.route.destinations.push({id:'pending',sourceText:'Nara',kind:'overnight_place',selectedPlace:null,resolution:'unresolved',requestedNights:1,routeMembership:'required',stopIds:[]});}
+  const stop={...t.stops[0]!,id:'repeat',order:2,nights:1};
+  const command={kind:'add-destination',nightPolicy:'use-one-spare',intent:{...t.brief.intent.route.destinations[0]!,id:'repeat-intent',requestedNights:1,stopIds:[stop.id]},stop} satisfies BuilderAcceptedEdit;
+  assert.equal(prepareAcceptedBuilderEdit(t,command,builderDocumentFingerprint(t)).ok,false);
+ }
+});

@@ -19,14 +19,14 @@ export function builderNightAllocationLabel(status: BuilderNightStatus): string 
 export function builderNightProgressLabel({ total, allocated, language }: BuilderNightStatus): string {
   const remaining = total - allocated;
   if (language === "es") {
-    const progress = `${allocated}/${total} ${total === 1 ? "noche planificada" : "noches planificadas"}.`;
-    if (remaining > 0) return `${progress} ${remaining === 1 ? "Queda 1 noche" : `Quedan ${remaining} noches`}.`;
-    if (remaining < 0) return `${progress} ${remaining === -1 ? "Sobra 1 noche" : `Sobran ${-remaining} noches`}.`;
+    const progress = `${allocated}/${total} ${total === 1 ? "noche planificada" : "noches planificadas"}`;
+    if (remaining > 0) return `${progress} · ${remaining === 1 ? "Queda 1 noche" : `Quedan ${remaining} noches`}`;
+    if (remaining < 0) return `${progress} · ${remaining === -1 ? "Sobra 1 noche" : `Sobran ${-remaining} noches`}`;
     return progress;
   }
-  const progress = `${allocated}/${total} ${total === 1 ? "night" : "nights"} planned.`;
-  if (remaining > 0) return `${progress} ${remaining} ${remaining === 1 ? "night" : "nights"} remaining.`;
-  if (remaining < 0) return `${progress} ${-remaining} ${remaining === -1 ? "night" : "nights"} too many.`;
+  const progress = `${allocated}/${total} ${total === 1 ? "night" : "nights"} planned`;
+  if (remaining > 0) return `${progress} · ${remaining} ${remaining === 1 ? "night" : "nights"} remaining`;
+  if (remaining < 0) return `${progress} · ${-remaining} ${remaining === -1 ? "night" : "nights"} too many`;
   return progress;
 }
 

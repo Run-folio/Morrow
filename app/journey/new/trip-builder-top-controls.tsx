@@ -1,7 +1,7 @@
 "use client";
 import { useAcceptedMotionCue, acceptedCueValue } from "@/components/easyt/app-motion";
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, GripVertical, Pencil, Plus, SlidersHorizontal } from 'lucide-react';
+import { ArrowRight, CalendarDays, ChevronDown, GripVertical, Plus, SlidersHorizontal } from 'lucide-react';
 import { EasyTButton, EasyTSelect, EasyTSegmentedControl } from '@/components/easyt/easyt-controls';
 import { CanonicalPlaceAutocomplete } from '@/components/easyt/canonical-place-autocomplete';
 import { MorroviaDatePicker } from '@/components/easyt/morrovia-date-picker';
@@ -71,7 +71,7 @@ export function TripBuilderTopControls({trip,draft,language,disabled=false,onTyp
  useEffect(()=>{if(mountedRef.current&&scopeRef.current===renderScope&&focusId.current){const node=nodes.current.get(focusId.current);(node?.querySelector<HTMLInputElement>('input[role="combobox"]')??node?.querySelector<HTMLButtonElement>('button'))?.focus();focusId.current=null}},[editingId,trip,renderScope]);
  const editorPanelId=useId();
  const [expandedFor,setExpandedFor]=useState<string|null>(null);
- const editableDraft=draft.fields.some(field=>field.binding.kind!=='nights');
+ const editableDraft=draft.fields.some(field=>field.binding.kind!=='nights'&&field.binding.kind!=='destination-add');
  const dateRange=formatLocalDateRange(trip.startDate,trip.endDate,language);
  // A one-way route's last destination can be its finish without an extra endpoint.
  const finishComplete=route.tripType==='return_to_start'?route.journeyEnd.mode==='same_as_start':route.tripType==='one_way'&&(route.journeyEnd.mode==='unknown'||(route.journeyEnd.mode==='explicit'&&Boolean(route.journeyEnd.place.coordinates)));
@@ -80,11 +80,13 @@ export function TripBuilderTopControls({trip,draft,language,disabled=false,onTyp
  const originField=draft.fields.find(f=>f.binding.kind==='origin'&&f.status==='editable');
  const days=Math.round((Date.parse(trip.endDate)-Date.parse(trip.startDate))/86400000)+1;
  return <section className={`${styles.root} ${plannerStyles.planner}`} aria-label={es?'Detalles del viaje':'Journey details'} data-builder-reorder-surface data-builder-top-controls>
-  {canSummarize?<div className={styles.summary} data-builder-top-summary>
-    <div className={styles.summaryContent}><strong>{[route.origin?.name,...displayedIntents.map(intent=>intent.selectedPlace?.name??intent.sourceText),...(route.journeyEnd.mode==='explicit'?[route.journeyEnd.place.name]:[])].filter(Boolean).join(' → ')}</strong>
-    <span>{[route.tripType==='return_to_start'?(es?'Ida y vuelta':'Return'):(es?'Solo ida':'One way'),dateRange,`${trip.travellers} ${es?(trip.travellers===1?'viajero':'viajeros'):(trip.travellers===1?'traveller':'travellers')}`,es?({value:'Ajustado',mid:'Medio',high:'Alto'}[trip.brief.budgetBand]):({value:'Value',mid:'Mid-range',high:'High'}[trip.brief.budgetBand])].join(' · ')}</span></div>
-    <EasyTButton variant="secondary" icon={collapsed?Pencil:undefined} aria-label={collapsed?(es?'Editar detalles del viaje':'Edit trip details'):(es?'Ocultar detalles del viaje':'Hide trip details')} aria-controls={editorPanelId} aria-expanded={!collapsed} onClick={()=>setExpandedFor(collapsed?identity:null)}>{collapsed?(es?'Editar':'Edit'):(es?'Listo':'Done')}</EasyTButton>
-  </div>:null}
+  {canSummarize?<button type="button" className={styles.summary} data-builder-top-summary
+    aria-label={collapsed?(es?'Editar detalles del viaje':'Edit trip details'):(es?'Ocultar detalles del viaje':'Hide trip details')}
+    aria-controls={editorPanelId} aria-expanded={!collapsed} onClick={()=>setExpandedFor(collapsed?identity:null)}>
+    <CalendarDays aria-hidden="true"/><span className={styles.summaryContent}><strong>{es?'Detalles del viaje':'Trip details'}</strong>
+    <span>{dateRange} · {trip.travellers} {es?(trip.travellers===1?'viajero':'viajeros'):(trip.travellers===1?'traveller':'travellers')}</span></span>
+    <ChevronDown aria-hidden="true" className={styles.summaryChevron}/>
+  </button>:null}
   <div id={editorPanelId} className={styles.fullDetails} hidden={collapsed} onFocusCapture={()=>{if(expandedFor!==identity)setExpandedFor(identity)}}>
   <div className={styles.typeRow}><EasyTSegmentedControl<Type|"unknown_legacy"> ariaLabel={es?'Tipo de viaje':'Trip type'} value={route.tripType} onChange={type=>{if(type!=='unknown_legacy')onType(type)}} disabled={disabled}
     options={[{value:'return_to_start',label:es?'Ida y vuelta':'Return'},{value:'one_way',label:es?'Solo ida':'One way'}]} /></div>

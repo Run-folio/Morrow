@@ -18,14 +18,14 @@ function confirmSyntheticLocations(cloud:ReturnType<typeof requireReadableTripDo
  cloud.brief.intent.route.origin=acceptedGeographicPlace(origin,{...origin,placeType:'city',routability:'direct_destination'},'endpoint')!;
  for(const stop of cloud.stops){const place={...stopGeographicPlace(stop),providerId:`fixture:confirmed-${stop.id}`};const verified=acceptedGeographicPlace(place,{...place,placeType:'city',routability:'direct_destination'});if(verified){stop.providerId=verified.providerId;stop.geographicBinding=verified.geographicBinding;}}
 }
-async function fixture(legacy=false,configure?:(trip:ReturnType<typeof requireReadableTripDocument>)=>void,geocodeCandidates:Record<string,unknown[]>={},openDetails=true) {
+async function fixture(legacy=false,configure?:(trip:ReturnType<typeof requireReadableTripDocument>)=>void,geocodeCandidates:Record<string,unknown[]>={},openDetails=true,styled=false) {
  let cloud=requireReadableTripDocument(canonicalTripForOwner('owner-a',requireReadableTripDocument(canonicalRouteFixture())));
  if(legacy){cloud.brief.intent.route.journeyEnd={mode:'explicit',place:{name:'Hiroshima',country:'Japan',canonicalPlaceId:'place:hiroshima'}};cloud.brief.journeyEnd=cloud.brief.intent.route.journeyEnd}
  configure?.(cloud);
  // These controls exercise already-confirmed synthetic locations; legacy finish tests stay unverified.
  confirmSyntheticLocations(cloud);
  let writes=0;
- const view=await renderBuilder({initialTrip:cloud,seedRecovery:false,ownerId:'owner-a',query:`?trip=${cloud.id}`,geocodeCandidates,accountRequest:({method,trip})=>{
+ const view=await renderBuilder({styled,offlineOnly:styled,initialTrip:cloud,seedRecovery:false,ownerId:'owner-a',query:`?trip=${cloud.id}`,geocodeCandidates,accountRequest:({method,trip})=>{
  if(method==='GET')return {status:200,body:{trip:cloud}};const next=requireReadableTripDocument(trip);
  if(next.updatedAt!==cloud.updatedAt)return {status:409,body:{trip:cloud,conflictReason:'cloud-changed'}};
  writes++;cloud={...next,updatedAt:nextTripUpdatedAt(cloud.updatedAt)};return {status:200,body:{trip:cloud}};
@@ -86,7 +86,7 @@ test('completed one-way details without an extra finish collapse, expand on Edit
  const top=h.view.page.locator('[data-builder-top-controls]');
  const edit=top.getByRole('button',{name:'Edit trip details',exact:true});
  await edit.waitFor();assert.equal(await edit.getAttribute('aria-expanded'),'false');
- const summary=await top.locator('[data-builder-top-summary]').innerText();assert.match(summary,/Tokyo.*Kyoto/);assert.match(summary,/One way/);
+ const summary=await top.locator('[data-builder-top-summary]').innerText();assert.match(summary,/Trip details/);assert.match(summary,/10–19 Oct 2026/);assert.match(summary,/2 travellers/);
  assert.equal(await top.getByRole('combobox',{name:'Start from',exact:true}).isVisible(),false);
  await edit.click();await top.getByRole('combobox',{name:'Start from',exact:true}).waitFor();
  const done=top.getByRole('button',{name:'Hide trip details',exact:true});assert.equal(await done.getAttribute('aria-expanded'),'true');
@@ -245,7 +245,8 @@ test('canonical chip reorder retains a locked occurrence in place when intent or
 });
 
 test('A19 verified new country is reviewed inline; cancel preserves raw draft and Add accepts once',{skip:!enabled,timeout:30000},async()=>{
- const h=await fixture(false,trip=>Object.assign(trip,canonicalTripForOwner('owner-a',a17TripFixture())),{Istanbul:[{name:'Istanbul',country:'Turkey',canonicalPlaceId:'istanbul',coordinates:[28.9784,41.0082],kind:'city'}]});
+ // Country acceptance is the behaviour here; reserve one spare night explicitly.
+ const h=await fixture(false,trip=>{Object.assign(trip,canonicalTripForOwner('owner-a',a17TripFixture()));trip.endDate='2026-11-14'}, {Istanbul:[{name:'Istanbul',country:'Turkey',canonicalPlaceId:'istanbul',coordinates:[28.9784,41.0082],kind:'city'}]});
  try{
   const before=structuredClone(h.cloud());await h.view.page.getByRole('button',{name:'Add destination',exact:true}).click();const input=h.view.page.getByRole('combobox',{name:'Add a stop',exact:true});
   await input.fill('Istanbul');await h.view.page.getByRole('option',{name:/Istanbul/}).first().click();
@@ -288,7 +289,7 @@ test('A17 mounted actual resolver saves the pending removal and reloads the acti
 });
 
 test('verified place in known trip geography keeps the existing direct Add selection',{skip:!enabled,timeout:30000},async()=>{
- const h=await fixture(false,undefined,{Osaka:[{name:'Osaka',country:'Japan',canonicalPlaceId:'osaka',coordinates:[135.5023,34.6937],kind:'city'}]});
+ const h=await fixture(false,trip=>{trip.endDate='2026-10-20'},{Osaka:[{name:'Osaka',country:'Japan',canonicalPlaceId:'osaka',coordinates:[135.5023,34.6937],kind:'city'}]});
  try{await h.view.page.getByRole('button',{name:'Add destination',exact:true}).click();await h.view.page.getByRole('combobox',{name:'Add a stop',exact:true}).fill('Osaka');await h.view.page.getByRole('option',{name:/Osaka/}).first().click();await until(h,()=>h.cloud().stops.some(stop=>stop.name==='Osaka'));assert.equal(await h.view.page.getByRole('group',{name:'Review destination',exact:true}).count(),0);assert.equal(h.cloud().stops.filter(stop=>stop.name==='Osaka').length,1);assert.deepEqual(h.view.errors,[]);}finally{await h.view.close()}
 });
 
@@ -304,6 +305,7 @@ test('A19 outdated lookup failure cannot replace the current Add draft feedback'
 
 test('A19 existing explicit finish country is known geography rather than a new country extension',{skip:!enabled,timeout:30000},async()=>{
  const h=await fixture(true,trip=>{
+  trip.endDate='2026-10-20';
   trip.brief.intent.route.journeyEnd={mode:'explicit',place:{name:'Istanbul',country:'Turkey',canonicalPlaceId:'istanbul',coordinates:[28.9784,41.0082]}};trip.brief.journeyEnd=trip.brief.intent.route.journeyEnd;
   trip.legs=buildCanonicalTripLegs({tripId:trip.id,origin:{...trip.brief.intent.route.origin!,coordinates:trip.brief.intent.route.origin?.coordinates??null},journeyEnd:trip.brief.intent.route.journeyEnd,stops:trip.stops});
  },{Istanbul:[{name:'Istanbul',country:'Turkey',canonicalPlaceId:'istanbul',coordinates:[28.9784,41.0082],kind:'city'}]});
@@ -355,6 +357,57 @@ test('individually added cities have no inferred country group and Check stop or
   const budget=top.getByRole('combobox',{name:'Budget',exact:true});await budget.focus();assert.equal(await budget.evaluate((node:Element)=>document.activeElement===node),true);
   const quantity=top.getByRole('button',{name:/Increase travellers/});await quantity.focus();await quantity.press('ArrowLeft');await until(h,()=>h.cloud().travellers===before.travellers);
   assert.deepEqual(h.cloud().brief.intent.route.orderedStopIds,before.brief.intent.route.orderedStopIds);
+  assert.deepEqual(h.view.errors,[]);
+ }finally{await h.view.close()}
+});
+
+test('refined Builder: cancel, add repeat, keyboard reorder, persist and reopen on desktop', {skip:!enabled,timeout:90000},async()=>{
+ const h=await fixture(false,trip=>{trip.brief.bookings=[];trip.planItems=[];trip.brief.intent.hardConstraints.fixedCommitments=[];trip.brief.intent.hardConstraints.avoidDriving=false;trip.endDate='2026-10-20'}, {},false,true);
+ const p=h.view.page;try {
+  await p.setViewportSize({width:1440,height:960});
+  const add=p.getByRole('button',{name:'Add a stop',exact:true});
+  const summary=p.getByRole('button',{name:'Edit trip details',exact:true});await summary.waitFor();
+  assert.equal(await summary.getAttribute('aria-expanded'),'false');
+  const map=p.locator('section[aria-label="Route map"]');await map.waitFor();
+  await map.evaluate((el:Element)=>{el.setAttribute('data-identity-probe','unchanged')});
+  const rows=p.locator('[data-builder-stop-id]');const before=structuredClone(h.cloud().stops.map(s=>[s.id,s.nights]));
+  const dates=[h.cloud().startDate,h.cloud().endDate];await add.focus();await add.press('Enter');
+  const input=p.getByRole('combobox',{name:'Add a stop',exact:true});await input.fill('Tokyo');
+  assert.equal(await summary.getAttribute('aria-expanded'),'false');
+  await p.getByRole('option',{name:/Tokyo/}).first().waitFor();
+  if(process.env.MORROVIA_BUILDER_SCREENSHOT) await p.locator('[data-builder-route-workspace] [role=table]').screenshot({path:process.env.MORROVIA_BUILDER_SCREENSHOT,animations:'disabled'});
+  await p.getByRole('button',{name:'Cancel',exact:true}).click();await add.waitFor();
+  await p.waitForFunction(()=>document.activeElement?.matches('[data-builder-inline-add] button') && document.activeElement.textContent?.includes('Add a stop'));assert.deepEqual(h.cloud().stops.map(s=>[s.id,s.nights]),before);
+  await add.press('Enter');await input.fill('Tokyo');await p.getByRole('option',{name:/Tokyo/}).first().click();
+  await until(h,()=>h.cloud().stops.length===4);
+  const repeat=h.cloud().stops[3]!.id;assert.notEqual(repeat,h.cloud().stops[0]!.id);assert.equal(h.cloud().stops[3]!.nights,1);
+  assert.deepEqual(h.cloud().stops.slice(0,3).map(s=>[s.id,s.nights]),before);
+  assert.equal(await map.getAttribute('data-identity-probe'),'unchanged');
+  const repeatRow=rows.filter({has:p.locator('summary[aria-label="Actions for Tokyo, stop 4"]')});await repeatRow.locator('summary').press('Enter');
+  await repeatRow.getByRole('button',{name:'Move earlier'}).press('Enter');await until(h,()=>h.cloud().stops[2]!.id===repeat);
+  assert.deepEqual([h.cloud().startDate,h.cloud().endDate],dates);
+  assert.equal(await map.getAttribute('data-identity-probe'),'unchanged');
+  assert.ok(await p.locator('[data-builder-night-progress]').getByText('10/10 nights planned',{exact:true}).isVisible());
+  const reviewOrder=h.cloud().stops.map(s=>s.id);await p.reload();await p.locator('[data-builder-top-controls]').waitFor();
+  assert.deepEqual(await rows.evaluateAll((els:Element[])=>els.map(el=>el.getAttribute('data-builder-stop-id'))),reviewOrder);
+  assert.equal(await p.getByRole('button',{name:'View itinerary'}).isVisible(),true);
+  await add.click();await input.fill('Osaka');await p.getByRole('option',{name:/Osaka/}).first().click();
+  const choice=p.getByRole('group',{name:'Choose a night'});await choice.waitFor();assert.equal(h.cloud().stops.length,4);
+  await p.getByRole('button',{name:'Cancel',exact:true}).click();assert.deepEqual(h.cloud().stops.map(s=>s.id),reviewOrder);
+  const oldNights=new Map(h.cloud().stops.map(s=>[s.id,s.nights]));
+  const donor=h.cloud().stops.find(s=>s.name==='Kyoto')!;
+  await add.click();await input.fill('Osaka');await p.getByRole('option',{name:/Osaka/}).first().click();
+  await choice.getByRole('button',{name:/Kyoto/}).click();await until(h,()=>h.cloud().stops.length===5);
+  const after=h.cloud();assert.deepEqual([after.startDate,after.endDate],dates);
+  for(const stop of after.stops.filter(s=>oldNights.has(s.id))) assert.equal(stop.nights,oldNights.get(stop.id)!-(stop.id===donor.id?1:0));
+  assert.equal(after.stops.at(-1)?.nights,1);assert.equal(after.stops.reduce((n,s)=>n+s.nights!,0),10);
+  await p.setViewportSize({width:390,height:844});
+  assert.equal(await p.getByRole('button',{name:'View itinerary'}).isVisible(),false);
+  assert.ok(await p.getByRole('button',{name:/^Build trip/}).isVisible());
+  await p.setViewportSize({width:1440,height:960});
+  const itinerary=p.getByRole('button',{name:'View itinerary'});
+  assert.ok(await itinerary.isEnabled(), 'Itinerary gate: '+await itinerary.locator('..').innerText());
+  await itinerary.click();await p.waitForURL(/\/itinerary(?:[?]|$)/);
   assert.deepEqual(h.view.errors,[]);
  }finally{await h.view.close()}
 });
