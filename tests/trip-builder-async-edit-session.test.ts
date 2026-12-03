@@ -729,18 +729,18 @@ for(const outcome of ['failed','held'] as const)test(`Build assessment refuses $
  });
  let settled=false;const building=view.persist().then(value=>{settled=true;return value;});await reached.promise;await tick();if(outcome==='held'){assert.equal(settled,false,'held persistence grants no navigation authority');held!.resolve();}const saved=await building;assert.equal(saved?.status??null,outcome==='held'?'planned':null);await tick();h.session.dispose();
 });
-function navigationEffect(h:Awaited<ReturnType<typeof harness>>,view:ReturnType<typeof buildPersistence>,interrupt:()=>Promise<void>,surface:'build'|'map'){
+function navigationEffect(h:Awaited<ReturnType<typeof harness>>,view:ReturnType<typeof buildPersistence>,interrupt:()=>Promise<void>,surface:'build'|'map'|'itinerary'){
  const source=readFileSync(new URL('../app/journey/new/trip-builder.tsx',import.meta.url),'utf8');
- const start=source.indexOf('    void (async () => {',source.indexOf(surface==='build'?'    if (!buildRequested) return;':'        onOpenMap={() => {'));
+ const start=source.indexOf('    void (async () => {',source.indexOf(surface!=='map'?'    if (!buildRequested) return;':'        onOpenMap={() => {'));
  const end=source.indexOf('    })();',start);assert.ok(start>=0&&end>start);
  const body=source.slice(start+'    void (async () => {'.length,end),navigated:string[]=[];let settled=0;
- const scope={builderBuildRequestRef:{current:null},persistGeneratedTrip:async()=>{const result=await view.persist();assert.ok(result);await interrupt();return result},
+ const scope={itineraryBuildTarget:{current:surface==='itinerary'?{tripId:h.session.getSnapshot().trip.id,ownerId:h.session.getSnapshot().browserOwnerId}:null},itineraryWorkspaceHref:(id:string)=>'/itinerary/'+id,builderBuildRequestRef:{current:null},persistGeneratedTrip:async()=>{const result=await view.persist();assert.ok(result);await interrupt();return result},
   hydratedOwnerScopeRef:{current:h.session.getSnapshot().browserOwnerId},activeBrowserOwnerIdRef:{current:h.session.getSnapshot().browserOwnerId},
   canUseHydratedTripScope:()=>true,canOpenBuiltTrip:view.canOpen,session:null,window:{location:{assign:(path:string)=>navigated.push(path)}},
   firstTripWorkspaceHref:(id:string)=>'/trip/'+id,mapWorkspaceHref:(id:string)=>'/map/'+id,tripSyncSignInPath:(id:string)=>'/sign-in/'+id,settleUnacknowledgedBuild(){settled++}};
  return {run:()=>new Function('scope',`with(scope){return (async()=>{${ts.transpileModule(body,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText}})();}`)(scope),navigated,get settled(){return settled}};
 }
-for(const surface of ['build','map'] as const)for(const interruption of ['none','failed','held','new-raw','owner','unmount'] as const)test(`actual ${surface} navigation rechecks ${interruption} after the async persistence return`,{timeout:5000},async()=>{
+for(const surface of ['build','map','itinerary'] as const)for(const interruption of ['none','failed','held','new-raw','owner','unmount'] as const)test(`actual ${surface} navigation rechecks ${interruption} after the async persistence return`,{timeout:5000},async()=>{
  const h=await harness({initialTrip:requireReadableTripDocument({...fixture(),ownerId:null}),owner:null});await accept(h,origin);
  const view=buildPersistence(h);let held:ReturnType<typeof h.holdRecovery>|undefined;
  const nav=navigationEffect(h,view,async()=>{
@@ -755,6 +755,7 @@ for(const surface of ['build','map'] as const)for(const interruption of ['none',
   if(interruption==='failed')await writing;
  },surface);
  await nav.run();assert.equal(nav.navigated.length,interruption==='none'?1:0);assert.equal(nav.settled,interruption==='none'?0:1);
+ if(interruption==='none')assert.equal(nav.navigated[0],(surface==='build'?'/trip/':surface==='map'?'/map/':'/itinerary/')+h.session.getSnapshot().trip.id);
  held?.resolve();await tick();h.session.dispose();
 });
 for(const input of ['unrelated','same-field','same-field-aba'] as const)test(`verified discard preserves only actual newer field intent: ${input}`,async()=>{
