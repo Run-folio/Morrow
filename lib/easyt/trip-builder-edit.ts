@@ -1,5 +1,5 @@
 import { markTripStarterBuild } from "./trip-starter.ts";
-import { generatedFlexibleStopIds, allocateGeneratedBuilderNights } from "./trip-builder-generated-nights.ts";
+import { builderSpareNights, generatedFlexibleStopIds, allocateGeneratedBuilderNights } from "./trip-builder-generated-nights.ts";
 import { geographicDependency, geographicInputKey, geographicallyReady } from './geographic-binding.ts';
 import { restoreRetainedAuthoredContent, restoreBuilderCalendarSnapshot, captureBuilderCalendarSnapshot, type BuilderCalendarSnapshot, moveRetainedAuthoredContent, removeRetainedAuthoredContent, type RetainedContentSelection, type RetainedContentConsumption } from "./trip-retained-authored-content.ts";
 import { builderDocumentFingerprint, prepareBuilderDocumentCommit } from "./trip-builder-document-commit.ts";
@@ -43,7 +43,7 @@ export type BuilderAcceptedEdit =
   | { kind: "origin"; place: JourneyEndpointPlace | null }
   | { kind: "type"; tripType: "return_to_start" | "one_way"; acceptEndpointReplacement?: boolean }
   | { kind: "legacy-end"; place: JourneyEndpointPlace }
-  | { kind: "add-destination"; intent: DestinationIntent; stop?: TripStop; beforeStopId?: string }
+  | { kind: "add-destination"; nightPolicy?: "use-one-spare"; intent: DestinationIntent; stop?: TripStop; beforeStopId?: string }
   | { kind: "remove-destination"; intentId: string; stopId?: string }
   | ({ kind: "resolve-destination" | "replace-destination" } & DestinationSelection)
   | { kind: "nights"; stopId: string; intentId: string; nights: number }
@@ -474,6 +474,8 @@ export function prepareAcceptedBuilderEdit(current: CanonicalEasyTTrip, edit: Bu
         break;
       }
       case "add-destination": {
+        if (edit.nightPolicy === 'use-one-spare' && (builderSpareNights(current) < 1 || edit.intent?.requestedNights !== 1
+          || edit.stop?.nights !== 1 || edit.intent.kind !== 'overnight_place')) return reject("invalid-input");
         if (!edit.intent || !nonempty(edit.intent.id) || route.destinations.some(item => item.id === edit.intent.id)) return reject("binding-conflict");
         const intent = structuredClone(edit.intent);
         if (intent.stopIds.length) {
@@ -622,7 +624,7 @@ export function prepareAcceptedBuilderEdit(current: CanonicalEasyTTrip, edit: Bu
     const removesRequestedPlanningBase = edit.kind === 'remove-destination' && Boolean(edit.stopId
       && current.brief.intent.route.destinations.some(intent => intent.id === edit.intentId && intent.kind === 'planning_area'
         && intent.requestedNights !== null && intent.stopIds.length > 1 && intent.stopIds.includes(edit.stopId!)));
-    if (edit.kind === 'dates' || edit.kind === 'add-destination' || edit.kind === 'resolve-destination'
+    if (edit.kind === 'dates' || (edit.kind === 'add-destination' && edit.nightPolicy !== 'use-one-spare') || edit.kind === 'resolve-destination'
       || addsPlanningBase || removesRequestedPlanningBase || increases) allocateGeneratedBuilderNights(trip,flexible);
     route.orderedStopIds = trip.stops.map(stop => stop.id);
     if (['dates', 'nights', 'add-destination', 'remove-destination', 'resolve-destination', 'replace-destination', 'structural-inverse'].includes(edit.kind)) synchronizeAcceptedNightAllocations(trip, flexible);

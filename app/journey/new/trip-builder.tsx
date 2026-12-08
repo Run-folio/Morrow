@@ -50,7 +50,7 @@ import { TripBuilderTopControls } from "./trip-builder-top-controls";
 import { TripBuilderRouteProposal } from "./trip-builder-route-proposal";
 import { acceptBuilderOptimization, calculateBuilderOptimization, type BuilderOptimizationResult } from "@/lib/easyt/trip-builder-route-proposal";
 import { routeProjectionInputKey } from "@/lib/easyt/trip-route-intent";
-import { allRequiredStaysHaveNights } from "@/lib/easyt/trip-builder-generated-nights";
+import { allRequiredStaysHaveNights, builderSpareNights } from "@/lib/easyt/trip-builder-generated-nights";
 import { projectBuilderCalendar } from "@/lib/easyt/trip-builder-calendar";
 import { resolveBuilderRecommendation, loadBuilderDiscoveryPlaces, builderDiscoveryInputKey, currentBuilderDiscoveredPlaces, type BuilderDiscoveryCache } from "@/lib/easyt/trip-builder-recommendations";
 import { readDurableHomepageState, pendingDurableReceiptStillCurrent } from "@/lib/easyt/homepage-persistence";
@@ -80,7 +80,7 @@ import { inspirationByKey } from "@/lib/easyt/inspiration";
 import { publicRouteDetailFor } from "@/lib/easyt/public-route";
 import { routePlannerPayload } from "@/lib/easyt/public-route-handoff";
 import { defaultTravelProfile, travelProfileFromUnknown, tripInterestsWithProfileDefaults, type TravelProfile } from "@/lib/easyt/travel-profile";
-import { firstTripWorkspaceHref, mapWorkspaceHref, stayWorkspaceHref, tripWorkspaceHref, tripSaveContinuationHref } from "@/lib/easyt/trip-workspace-links";
+import { firstTripWorkspaceHref, itineraryWorkspaceHref, mapWorkspaceHref, stayWorkspaceHref, tripWorkspaceHref, tripSaveContinuationHref } from "@/lib/easyt/trip-workspace-links";
 import { createLatestJourneyCaptureRequestGate, journeyCaptureFailureMessage, requestJourneyCapture } from "@/lib/easyt/journey-capture-client";
 import { homepageCapturedRouteEvidence, homepageDescribeSourceKey, newTripCapturedJourneyEnd } from "@/lib/easyt/home-route-choice";
 import { pendingIntakeContinuation, retainPendingIntakeReview, createHandoffSharedLookup, discardPendingIntakeForEdit, handoffLookupMentions, handoffOutcomeIsCurrent, handoffStopOccurrenceId, homepageBuilderDateRange, homepageHandoffMatchesTrip, homepageHandoffReceiptForOwner, homepageReceiptForProjection, insertHandoffOccurrence, handoffCanonicalOccurrenceBindings, persistEditableHomepageInput, projectHomepageInput, pendingIntakeReceiptForOwner, pendingHomepageSubmissionForOwner, homepageSemanticInputFingerprint, pendingHomepageHandoffForOwner, reserveDirectDescribeIntake, retireHandoffResolutionStatus, homeTripDraftInterestsWereExplicit, homeTripDraftTimingFlexibility, initialHandoffRouteStops, mergeHandoffLocationChoice, preferredHandoffLocationChoice, removeHomeTripDraftIfDurable, resolveHandoffIncrementally, routableHandoffMentions, tripInterestsFromHomeDraft, type HandoffLocationChoice, type HomeTripDraft, type HomepageInputSnapshot, type PendingHomeTripHandoff, type PendingIntakeReceipt } from "@/lib/easyt/home-trip-handoff";
@@ -876,6 +876,12 @@ function TripBuilderDocument() {
   const stopInput=mountedBuilder?.snapshot.draft.fields.find(f=>f.binding.kind==="destination-add"&&f.status==="editable")?.raw??initialStopInput;
   const [topAddOpen,setTopAddOpen]=useState(false);
   const topAddVisible=topAddOpen||Boolean(mountedBuilder?.snapshot.draft.fields.some(f=>f.binding.kind==="destination-add"&&f.raw));
+  const routeAddButtonRef=useRef<HTMLButtonElement>(null);
+  const restoreAddFocus=useRef(false);
+  useLayoutEffect(()=>{if(!topAddVisible && restoreAddFocus.current && routeAddButtonRef.current){
+    restoreAddFocus.current=false;routeAddButtonRef.current.focus({preventScroll:true});
+  }},[topAddVisible]);
+  const itineraryBuildTarget=useRef<{tripId:string;ownerId:string|null}|null>(null);
   const [pendingTopType,setPendingTopType]=useState<{type:"return_to_start"|"one_way";revision:number;name:string}|null>(null);
   const savedFinishRequestRef=useRef<AbortController|null>(null);
   const [savedFinishReview,setSavedFinishReview]=useState<{ownerId:string|null;tripId:string;targetId:string;endKey:string;name:string;choices:LocationChoice[];status:"loading"|"ready"|"unavailable"}|null>(null);
@@ -926,9 +932,10 @@ function TripBuilderDocument() {
   const [stopError, setStopError] = useState("");
   const [stopChecking, setStopChecking] = useState(false);
   const [countryAddReview, setCountryAddReview] = useState<{suggestion?:CanonicalPlaceSuggestion;resolved:LocationChoice;name:string;country:string;raw:string;revision:number;tripId:string;ownerId:string|null}|null>(null);
+  const [nightChoice,setNightChoice]=useState<{name:string;country:string;suggestion?:CanonicalPlaceSuggestion;countryReview?:NonNullable<typeof countryAddReview>;tripId:string;ownerId:string|null;revision:number;raw:string}|null>(null);
   const countryAddReviewRef=useRef<typeof countryAddReview>(null);
   const addPlaceLookupSequenceRef=useRef(0);
-  const cancelCountryAddReview=()=>{countryAddReviewRef.current=null;setCountryAddReview(null);addPlaceLookupSequenceRef.current++;setStopChecking(false)};
+  const cancelCountryAddReview=()=>{setNightChoice(null);countryAddReviewRef.current=null;setCountryAddReview(null);addPlaceLookupSequenceRef.current++;setStopChecking(false)};
   useEffect(()=>{
     const review=countryAddReviewRef.current,snapshot=mountedBuilder?.snapshot;
     if(review&&(!snapshot||snapshot.trip.id!==review.tripId||snapshot.browserOwnerId!==review.ownerId||snapshot.inputRevision!==review.revision)){
@@ -3466,6 +3473,7 @@ function TripBuilderDocument() {
     discoverySelectionVerified = false,
     acceptedCountryReview?: NonNullable<typeof countryAddReview>,
     callerIsCurrent?: () => boolean,
+    moveNightFrom?: string,
   ) => {
     if (callerIsCurrent?.() === false) return;
     const sourceSnapshot=builderEditSessionRef.current?.getSnapshot();
@@ -3500,7 +3508,7 @@ function TripBuilderDocument() {
     };
     const value = (name ?? stopInput).trim();
     if (!value) return fail(ui.typePlace);
-    if (!targetMentionId && isDuplicatePlaceIdentity(stops, {
+    if (!targetMentionId && !(sourceSnapshot && hasRouteSkeleton) && isDuplicatePlaceIdentity(stops, {
       name: value,
       canonicalPlaceId: canonicalSuggestion?.canonicalPlaceId,
     })) return fail(`${value} is already in your route.`);
@@ -3670,7 +3678,6 @@ function TripBuilderDocument() {
       addedStop.geographicBinding=acceptedPlace.geographicBinding;
       const selectedCommands: BuilderAcceptedEdit[] = [];
       if (!existingBase) {
-        rememberStructuralChange(replaceableRouteStopId ? "change_regional_base" : "add_stop", 1);
         if (builderEditSessionRef.current) {
           if (expectedInputRevision === undefined) return fail("The trip changed while this place was being checked. Try again.");
           const currentTrip = builderEditSessionRef.current.getSnapshot().trip;
@@ -3694,7 +3701,19 @@ function TripBuilderDocument() {
           }
           const capturedPosition = targetMention ? insertHandoffOccurrence(stops, addedStop, targetMention, capturedStructuredBrief.placeMentions ?? intakeMentions, handoffCanonicalOccurrenceBindings(currentTrip.brief.intent.route, handoffOccurrenceMentionIdsRef.current), currentTrip.brief.intent.route.orderAuthority) : null;
           const nextCapturedStop = capturedPosition?.[capturedPosition.findIndex(stop => stop.id === id) + 1]?.id;
-          const placeCommand=builderPlaceCommand(currentTrip, { stopId: id, intentId, beforeStopId: nextCapturedStop, place: {
+          const explicitVisit = !targetMentionId && hasRouteSkeleton;
+          if (explicitVisit && builderSpareNights(currentTrip) < 1) {
+            if (!moveNightFrom) {
+              setNightChoice({name:resolvedName,country:resolvedCountry,suggestion:canonicalSuggestion,countryReview:acceptedCountryReview,
+                tripId:currentTrip.id,ownerId:sourceSnapshot!.browserOwnerId,revision:expectedInputRevision,raw:stopInput});
+              return;
+            }
+            const donor = currentTrip.stops.find(stop=>stop.id===moveNightFrom);
+            const change = donor && (donor.nights??0)>1 && !protectedBuilderStopIds.includes(donor.id) && !projectedFixedCommitments.some(c=>c.stopId===donor.id && c.fixedNights!=null) && builderNightsCommand(currentTrip, donor.id, donor.nights!-1);
+            if (!change) return fail(language==='es'?'Revisa qué parada puede ceder una noche.':'Choose an available night from another stop.');
+            selectedCommands.push(change);
+          }
+          const placeCommand=builderPlaceCommand(currentTrip, { stopId: id, intentId, beforeStopId: nextCapturedStop, ...(explicitVisit?{requestedNights:1}:{}), place: {
             name: addedStop.name, country: addedStop.country, canonicalPlaceId: addedStop.canonicalPlaceId,
             region: addedStop.region, administrativeHierarchy: addedStop.administrativeHierarchy,
             providerId: addedStop.providerId, coordinates: addedStop.coordinates,
@@ -3702,12 +3721,15 @@ function TripBuilderDocument() {
           }, bindSourceNights: Boolean(intentId && targetMentionId && currentTrip.brief.intent.route.destinations.some(intent =>
             intent.id === intentId && intent.kind === "overnight_place" && intent.requestedNights !== null)) });
           if(!placeCommand)return fail("This destination binding changed. Review the current trip.");
-          selectedCommands.push(placeCommand);
-        } else setStops((current) => replaceableRouteStopId
+          selectedCommands.push(explicitVisit && placeCommand.kind==='add-destination'?{...placeCommand,nightPolicy:'use-one-spare'}:placeCommand);
+        } else {
+          rememberStructuralChange(replaceableRouteStopId ? "change_regional_base" : "add_stop", 1);
+          setStops((current) => replaceableRouteStopId
           ? current.map((stop) => stop.id === replaceableRouteStopId ? addedStop : stop)
           : unresolvedCapturedOccurrence && targetMention
             ? insertHandoffOccurrence(current, addedStop, targetMention, capturedStructuredBrief.placeMentions ?? intakeMentions, handoffOccurrenceMentionIdsRef.current)
             : [...current, addedStop]);
+        }
       }
       if (targetMentionId) {
         const nextSelection: PlaceSelection = {
@@ -3734,6 +3756,7 @@ function TripBuilderDocument() {
           .some((label) => label.toLocaleLowerCase() === resolvedName.toLocaleLowerCase() || label.toLocaleLowerCase() === value.toLocaleLowerCase()));
         if (restoredMention) setRemovedPlaceMentionIds((current) => current.filter((mentionId) => mentionId !== restoredMention.mentionId));
       }
+      if (builderEditSessionRef.current && selectedCommands.length && !existingBase) rememberStructuralChange(replaceableRouteStopId ? "change_regional_base" : "add_stop", 1);
       if(builderEditSessionRef.current && selectedCommands.length && !await dispatchAcceptedBuilderEdits(selectedCommands,{expectedInputRevision,acceptedInputs:!targetMentionId?[{binding:{kind:"destination-add"},raw:stopInput}]:undefined})) return fail("This place could not be retained safely. Your trip is preserved.");
       if (callerIsCurrent?.() === false) return;
       if(targetMentionId){
@@ -3744,7 +3767,10 @@ function TripBuilderDocument() {
       }
       if (!builderEditSessionRef.current) setDecisionSelections((current) => ({ ...current, routeOrder: undefined }));
       cancelCountryAddReview();setStopInput(""); setStopError(""); setStopChecking(false);
-      if (targetMentionId) setShowStopEditor(false);
+      if (!targetMentionId && sourceSnapshot && hasRouteSkeleton) {
+        setTopAddOpen(false);setShowStopEditor(false);setSelectedRouteStopId(id);
+        restoreAddFocus.current=true;
+      } else if (targetMentionId) setShowStopEditor(false);
       else {
         setShowStopEditor(true);
         setStopSearchReadyKey((current) => current + 1);
@@ -5492,7 +5518,8 @@ function TripBuilderDocument() {
     openBuiltTrip();
   };
 
-  const buildTrip = () => {
+  const buildTrip = (openItinerary = false) => {
+    itineraryBuildTarget.current=openItinerary?{tripId:activeTripDocument.id,ownerId:activeBrowserOwnerId}:null;
     if (endDateStillSuggested) return;
     if (!buildInvariant.canBuildTrip) {
       surfaceBuildConflict();
@@ -5521,7 +5548,10 @@ function TripBuilderDocument() {
       if (saved && canOpenBuiltTrip(saved)
         && canUseHydratedTripScope(hydratedOwnerScopeRef.current, activeBrowserOwnerIdRef.current)
         && resultOwnerId === activeBrowserOwnerIdRef.current) {
-        window.location.assign(!saved.ownerId ? firstTripWorkspaceHref(saved.id) : !session?.user ? tripSyncSignInPath(saved.id) : firstTripWorkspaceHref(saved.id));
+        const requested=itineraryBuildTarget.current;
+        const landing=requested?.tripId===saved.id && requested.ownerId===resultOwnerId
+          ? itineraryWorkspaceHref(saved.id) : firstTripWorkspaceHref(saved.id);
+        window.location.assign(saved.ownerId && !session?.user ? tripSyncSignInPath(saved.id) : landing);
       } else settleUnacknowledgedBuild();
     })();
   }, [buildRequested, activeTripDocument, buildInvariant.canBuildTrip, endDateStillSuggested]);
@@ -6226,6 +6256,48 @@ function TripBuilderDocument() {
     </div>
   </div>:null;
 
+  const routeInlineAdd=Boolean(mountedBuilder && hasRouteSkeleton && !inlineStopBaseMention);
+  const openRouteAdd=()=>{setTopAddOpen(true);setShowStopEditor(true);window.requestAnimationFrame(()=>document.getElementById(stopInputId)?.focus())};
+  const closeRouteAdd=()=>{
+    cancelCountryAddReview();
+    if(mountedBuilder?.session.getSnapshot().draft.fields.some(f=>f.binding.kind==='destination-add') && !mountedBuilder.session.discardDraft({kind:'destination-add'}))return;
+    setStopInput('');setStopError('');setShowStopEditor(false);setTopAddOpen(false);
+    restoreAddFocus.current=true;
+  };
+  const currentNightChoice=nightChoice && mountedBuilder && nightChoice.tripId===mountedBuilder.snapshot.trip.id
+    && nightChoice.ownerId===mountedBuilder.snapshot.browserOwnerId && nightChoice.revision===mountedBuilder.snapshot.inputRevision && nightChoice.raw===stopInput ? nightChoice:null;
+  const nightDonors=mountedBuilder?.snapshot.trip.stops.filter(stop=>(stop.nights??0)>1&&!protectedBuilderStopIds.includes(stop.id)&&!projectedFixedCommitments.some(c=>c.stopId===stop.id && c.fixedNights!=null))??[];
+  const es=language==='es';
+  const routeEditor=routeInlineAdd?<div data-builder-inline-add lang={language} className={styles.inlineRouteAdd}>
+    {topAddVisible?<div onKeyDown={event=>{if(event.key==='Escape'&&!event.defaultPrevented){event.preventDefault();closeRouteAdd()}}}>
+      <div className={styles.inlineRouteSearch}>
+        <CanonicalPlaceAutocomplete id={stopInputId} label={es?'Añadir parada':'Add a stop'} value={stopInput} language={language}
+          menuPlacement="inline" searchIntent="route-stop" showPlaceType={false} includeNonRoutable
+          placeholder={es?'Buscar una ciudad o lugar':'Search for a city or place'} invalid={Boolean(stopError)} describedBy={stopError?stopErrorId:undefined}
+          onChange={raw=>{retireBuilderEntryForInput();cancelCountryAddReview();mountedBuilder?.session.updateDraft({binding:{kind:'destination-add'},raw});setStopInput(raw);setStopError('')}}
+          onSelect={suggestion=>{void addStop(suggestion.name,suggestion.country,undefined,undefined,suggestion)}}
+          onFreeTextSearch={searchCompletedPlaceCandidates} onPublicPlaceSearch={searchPublicPlaceCandidates}/>
+        <EasyTButton variant="quiet" size="small" onClick={closeRouteAdd}>{es?'Cancelar':'Cancel'}</EasyTButton>
+      </div>
+      {currentNightChoice?<div className={styles.inlineNightChoice} role="group" aria-label={es?'Elegir una noche':'Choose a night'}>
+        <strong>{es?'Añadir':'Add'} {currentNightChoice.name}</strong>
+        <span>{nightDonors.length?(es?'Todas las noches están asignadas. Elige qué parada puede ceder una noche.':'All nights are allocated. Choose which stop to take one night from.'):
+          (es?'No hay noches libres. Cambia las noches o las fechas antes de añadir una parada.':'No night is free to move. Adjust your stays or dates before adding a stop.')}</span>
+        {nightDonors.map(stop=><EasyTButton key={stop.id} variant="secondary" size="small" disabled={stopChecking}
+          onClick={()=>{void addStop(currentNightChoice.name,currentNightChoice.country,undefined,undefined,currentNightChoice.suggestion,false,currentNightChoice.countryReview,undefined,stop.id)}}>
+          {stop.name} · {stop.nights} → {stop.nights!-1} {es?'noches':'nights'}{mountedBuilder!.snapshot.trip.stops.filter(s=>s.name===stop.name).length>1?' ('+(es?'parada ':'stop ')+(stop.order+1)+')':''}
+        </EasyTButton>)}
+      </div>:countryAddReviewControl}
+      {stopChecking?<small role="status">{ui.checking}</small>:null}
+      {stopError?<small id={stopErrorId} role="alert">{stopError}</small>:null}
+    </div>:<button ref={routeAddButtonRef} type="button" className={styles.inlineAddTrigger} onClick={openRouteAdd}><Plus aria-hidden="true"/>{es?'Añadir parada':'Add a stop'}</button>}
+  </div>:null;
+  const routeFooterAction=mountedBuilder?<div className={styles.routeFooterAction}>
+    <MotionButton type="button" className={styles.primary} disabled={endDateStillSuggested||Boolean(gate)||openingTrip||Boolean(cloudConflictTrip)||(Boolean(session?.user)&&saveState==='error')}
+      aria-busy={openingTrip||undefined} onClick={()=>buildTrip(true)}>{openingTrip?(es?'Abriendo…':'Opening…'):(es?'Ver itinerario':'View itinerary')} <span aria-hidden="true">→</span></MotionButton>
+    {gate&&gateConflict?.code!=='itinerary-stop-uncovered'?<small>{gate}</small>:endDateStillSuggested?<small>{es?'Confirma las fechas':'Confirm trip dates above'}</small>:null}
+  </div>:null;
+
   return (
     <div data-builder-root="true" data-builder-edit-session={mountedBuilder ? "active" : "hydrating"} data-builder-save-state={saveState} data-homepage-handoff={isHomepagePromptHandoff ? "true" : undefined} className={`${styles.shellWide} ${mobilePolish.builder} ${isHomepagePromptHandoff ? styles.homepageHandoff : ""}`}>
       <BuilderSuccessNotice title={successNotice === "save" ? visibleSaveLabel : successNotice === "route" ? routeFeedback.label : null} />
@@ -6308,7 +6380,7 @@ function TripBuilderDocument() {
               {(hasRouteSkeleton || hasPromptContext || showStopEditor || pendingClarificationIds.length > 0 || inlineStopBaseMention) && <section className={styles.tripUnderstood} aria-label={language === "es" ? "Viaje entendido" : "Trip understood"}>
                 {mountedBuilder ? <TripBuilderTopControls trip={mountedBuilder.snapshot.trip} draft={mountedBuilder.snapshot.draft} language={language}
                   canCollapse={!endDateStillSuggested && !originError && !originMissing && !inlineOriginPlanningMention
-                    && !mountedBuilder.snapshot.error && !stopError && !detailsCommitError && !topAddOpen
+                    && !mountedBuilder.snapshot.error && (hasRouteSkeleton || !stopError) && !detailsCommitError && (hasRouteSkeleton || !topAddOpen)
                     && !activePlaceMentions.some(mention=>Boolean(renderPlaceResolution(mention)))
                     && !renderSavedLocationReview("origin") && !renderSavedLocationReview("end")
                     && !necessaryReview(["endpoint","schedule","assessment"])?.length
@@ -6326,7 +6398,7 @@ function TripBuilderDocument() {
                   onOriginSelect={async suggestion=>{void selectOriginSuggestion(suggestion)}}
                   onOriginClear={async ()=>{if(!await mountedBuilder.session.updateDraft({binding:{kind:"origin"},raw:""}))return;await dispatchAcceptedBuilderEdit({kind:"origin",place:null},{acceptedInput:{binding:{kind:"origin"},raw:""}})}}
                   onDateInput={(field,raw)=>mountedBuilder.session.updateDraft({binding:{kind:"date",field},raw})} onDates={updateTravelRange} onTravellers={updateTravellers} onBudget={async band=>await dispatchAcceptedBuilderEdit({kind:"budget",budget:band})}
-                  onAdd={()=>{setTopAddOpen(true);setShowStopEditor(true);window.requestAnimationFrame(()=>document.getElementById(stopInputId)?.focus())}}
+                  onAdd={openRouteAdd}
                   onEditIntent={async intent=>{
                     const mention=activePlaceMentions.find(m=>m.mentionId===intent.id);
                     if(intent.kind==="planning_area"||intent.stopIds.length!==1){if(mention){if(completedPlanningAreaMentionIds.includes(mention.mentionId))await reopenPlanningArea(mention);else openClarificationSession(mention.mentionId)}return false}return true;
@@ -6428,7 +6500,7 @@ function TripBuilderDocument() {
                   </>}
                 </TripBuilderDetailsEditor>}
 
-                {stopSectionVisible && (!mountedBuilder || topAddVisible || inlineStopBaseMention || pendingPlaceCount || resolvedPlanningAreaMentions.length || stopRemovalBlocked) && <section id="builder-stops" className={`${styles.placesSection} ${summaryFocus === "stops" ? styles.summaryEditorOn : ""} ${stopError ? styles.cardError : ""}`}>
+                {stopSectionVisible && (!mountedBuilder || (topAddVisible && !hasRouteSkeleton) || inlineStopBaseMention || pendingPlaceCount || resolvedPlanningAreaMentions.length || stopRemovalBlocked) && <section id="builder-stops" className={`${styles.placesSection} ${summaryFocus === "stops" ? styles.summaryEditorOn : ""} ${stopError ? styles.cardError : ""}`}>
                   {!mountedBuilder && <div className={styles.placesSectionHead}>
                     {isHomepagePromptHandoff
                       ? <div><strong>{pendingPlaceCount
@@ -6485,7 +6557,7 @@ function TripBuilderDocument() {
                         <EasyTButton variant="quiet" size="small" onClick={async () => await reopenPlanningArea(mention)}>{language === "es" ? "Editar lugares" : "Edit places"}</EasyTButton></span>;
                     })}
                   </div> : null}
-                  {(!mountedBuilder || topAddVisible || inlineStopBaseMention) && <div className={styles.stopEditor}>{inlineStopBaseMention ? <div className={styles.inlinePlanningClarification}>
+                  {(!mountedBuilder || (topAddVisible && !hasRouteSkeleton) || inlineStopBaseMention) && <div className={styles.stopEditor}>{inlineStopBaseMention ? <div className={styles.inlinePlanningClarification}>
                     <div className={styles.inlinePlanningIdentity} role="status">
                       <strong>{placeDisplayName(inlineStopBaseMention)}</strong>
                       <span>{placeTypeLabel(inlineStopBaseMention.placeType)}</span>
@@ -6666,6 +6738,7 @@ function TripBuilderDocument() {
                 actions={<EasyTButton variant="quiet" size="small" onClick={()=>mountedBuilder.session.discardDraft(field.binding)}>{language === "es" ? "Descartar entrada" : "Discard input"}<span className="sr-only"> {index+1}</span></EasyTButton>} />)}
               <TripBuilderRouteWorkspace
                 canonicalTrip={activeTripDocument}
+                inlineEditor={routeEditor} footerAction={routeFooterAction}
                 transferAssessments={activeBuilderTransferAssessments}
                 routeWorkBlocked={mountedBuilder?.snapshot.routeWorkBlocked}
                 previewStopIds={routePreviewStopIds}
@@ -7527,7 +7600,7 @@ function TripBuilderDocument() {
             : (language === "es" ? "Tus últimos cambios siguen seguros en este dispositivo." : "Your latest edits are still safe on this device.")}
         actions={<EasyTButton variant="secondary" disabled={mountedBuilder?.snapshot.error?.retryingEdit} onClick={(buildNeedsReview || editNeedsReview) && !mountedBuilder?.snapshot.error ? () => { setBuildNeedsReview(false); setEditNeedsReview(false); setCloudSaveError(""); } : recoverFromSaveError}>{(buildNeedsReview || editNeedsReview) && !mountedBuilder?.snapshot.error ? (language === "es" ? "Revisar viaje" : "Review trip") : recoveryActionLabel}</EasyTButton>}
       /></div> : null}
-      {hasRouteSkeleton && <div ref={builderActionRef} className={styles.wizardFoot}>
+      {hasRouteSkeleton && <div ref={builderActionRef} data-route-local-action={Boolean(mountedBuilder)||undefined} className={styles.wizardFoot}>
         <div className={styles.footRight}>
           {endDateStillSuggested && <small className={styles.gate}>{language === "es" ? "Confirma las fechas arriba" : "Confirm trip dates above"}</small>}
           {gate && gateConflict?.code !== "itinerary-stop-uncovered" && <small className={styles.gate}>{gate}</small>}

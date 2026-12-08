@@ -37,6 +37,15 @@ export function generatedFlexibleStopIds(trip: CanonicalEasyTTrip): Set<string> 
   return result;
 }
 
+/** Nights a traveller can use without changing another occurrence or a held request. */
+export function builderSpareNights(trip: CanonicalEasyTTrip): number {
+  const held = trip.brief.intent.route.destinations.reduce((sum, intent) => {
+    const allocated = trip.stops.filter(s => intent.stopIds.includes(s.id)).reduce((n,s)=>n+(s.nights??0),0);
+    return sum + Math.max(0,(intent.requestedNights ?? 0) - allocated);
+  },0);
+  return Math.max(0, tripNightsBetween(trip.startDate,trip.endDate) - held - trip.stops.reduce((n,s)=>n+(s.nights??0),0));
+}
+
 /** Allocate within the existing dates, reserving unresolved/partly bound source
  * budgets. This is part of the single accepted candidate, never a manual edit. */
 export function allocateGeneratedBuilderNights(trip: CanonicalEasyTTrip, flexible: Set<string>) {

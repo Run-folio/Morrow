@@ -1860,3 +1860,28 @@
   font: var(--morrovia-type-supporting-body);
 }
 @media (max-width: 700px) { .builderRouteNightProgress { padding-inline: 11px; } }
+
+.inlineRouteAdd { padding: 16px; border-top: 1px solid var(--line); }
+.inlineAddTrigger { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; border: 0; background: transparent; color: var(--morrovia-action); font: var(--morrovia-type-control); cursor: pointer; }
+.inlineAddTrigger svg { width: 18px; height: 18px; }
+.inlineRouteSearch { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: start; gap: 8px; }
+.inlineRouteAdd :is(button,input):focus-visible, .builderRouteActions summary:focus-visible, .builderRouteNights button:focus-visible { outline: 2px solid var(--morrovia-focus-ring); outline-offset: 2px; }
+.inlineNightChoice { display: flex; flex-wrap: wrap; gap: 8px; padding-block: 10px; }
+.inlineNightChoice :is(strong,span) { width: 100%; }
+.routeFooterAction { display: none; }
+@media (min-width: 701px) {
+  .wizardFoot[data-route-local-action] { display: none; }
+  .builderRouteNightProgress > div { display:flex; align-items:center; justify-content:space-between; gap: 12px; }
+  .routeFooterAction { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+  .routeFooterAction small { max-width: 34ch; text-align: end; }
+  .builderRouteRowSelected { background: var(--morrovia-paper); box-shadow: inset 3px 0 0 var(--morrovia-action); }
+  .builderRouteGrid { align-items: stretch; }
+  .builderRouteList { display:flex; flex-direction:column; }
+  .builderRouteRows, .builderRouteRows > [role="rowgroup"] { display:flex; flex:1; flex-direction:column; }
+  .builderRouteNightProgress { margin-top:auto; }
+}
+@media (min-width:1161px) { .builderRouteGrid { grid-template-columns: minmax(600px, 1.6fr) minmax(320px, 1fr); } }
+
+.inlineRouteSearch [role="option"] { grid-template-columns: auto minmax(0, 1fr) auto; }
+.inlineRouteSearch [role="option"]::after { content: "Add"; color: var(--morrovia-action); font-weight: 600; margin-inline-start: auto; }
+.inlineRouteAdd:lang(es) [role="option"]::after { content: "Añadir"; }

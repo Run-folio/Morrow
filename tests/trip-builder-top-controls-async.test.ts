@@ -23,6 +23,7 @@ function harness(editGate?: { promise: Promise<unknown> }) {
   const states: any[] = [], cleanups: Array<() => void> = [], effects: Array<() => void> = [], mountEffects: Array<() => void | (() => void)> = [];
   let cursor = 0;
   const hooks = {
+    useId() { return 'fixture-id-'+cursor++; },
     useState(initial: any) {
       const index = cursor++;
       if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
@@ -44,6 +45,8 @@ function harness(editGate?: { promise: Promise<unknown> }) {
   const noop = () => {};
   const imports: Record<string, any> = {
     react: hooks, 'lucide-react': {},
+    '@/components/easyt/app-motion': {useAcceptedMotionCue:()=>({cue:null,markAccepted:noop}),acceptedCueValue:()=>undefined},
+    '@/lib/easyt/local-date': {formatLocalDateRange:()=>''},
     '@/components/easyt/easyt-controls': { EasyTButton: noop, EasyTSelect: noop, EasyTSegmentedControl: noop },
     '@/components/easyt/canonical-place-autocomplete': { CanonicalPlaceAutocomplete: Autocomplete },
     '@/components/easyt/morrovia-date-picker': { MorroviaDatePicker: noop },
